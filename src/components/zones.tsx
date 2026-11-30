@@ -37,6 +37,20 @@ function quoteMove(close: string | undefined, prev: string | undefined) {
   return { delta, pct: (delta / before) * 100, up: delta > 0, down: delta < 0 };
 }
 
+function distanceBadge(zone: PlacedZone, price: number) {
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const low = Number(zone.low);
+  const high = Number(zone.high);
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
+  if (price >= low && price <= high) return null;
+  if (price < low) {
+    const pct = ((low - price) / price) * 100;
+    return { text: `距下沿 +${pct.toFixed(1)}%`, tone: "text-[#c41e16] bg-[#fdeceb]" };
+  }
+  const pct = ((high - price) / price) * 100;
+  return { text: `距上沿 ${pct.toFixed(1)}%`, tone: "text-[#1d7a45] bg-[#e8f6ee]" };
+}
+
 export function ZoneChain({
   support,
   resistance,
@@ -70,103 +84,220 @@ export function ZoneChain({
     current?.role ?? null,
   );
   const move = quoteMove(close, open);
-  const tone = move?.up ? "text-[#00a650]" : move?.down ? "text-bad" : "text-ink";
+  const tone = move?.up ? "text-[#00994d]" : move?.down ? "text-bad" : "text-ink";
   const price = Number(close);
   const pressure = Number.isFinite(price) ? nearestTwo(above, price) : above.slice(0, 2);
   const supportZones = Number.isFinite(price) ? nearestTwo(below, price) : below.slice(0, 2);
+  const currentTone =
+    current?.role === "支撑"
+      ? "bg-[#e7f6ee] text-[#006747] border-[#b7e0c2]"
+      : current?.role === "压力"
+        ? "bg-[#fdecec] text-[#9b1c1c] border-[#f5c2c2]"
+        : "bg-[#eef3f8] text-[#1e3a8a] border-[#d3e0ee]";
+
   return (
-    <div className="mt-6">
-      <ZoneBlock title="压力" zones={pressure} editedAt={resistanceAt} />
-      <div className="my-3 overflow-hidden rounded-2xl border border-line bg-surface">
-        <div className="px-5 pt-5 pb-4">
-          <p className="text-sm font-bold text-[#0a3d7a]">
-            {current ? `该价格处于${current.role}区` : "行情"}
-          </p>
-          <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[11px] font-medium tracking-wide text-muted">开盘</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-ink">{formatQuote(open)}</p>
-              {openDate ? <p className="mt-1 text-[11px] text-faint">ET {openDate}</p> : null}
+    <div className="space-y-4">
+      <ZoneBlock title="压力" zones={pressure} editedAt={resistanceAt} close={close} />
+
+      <div className="relative overflow-hidden rounded-2xl border border-[#dce4ec] bg-gradient-to-br from-[#f8fafc] via-white to-[#f1f6fb] shadow-sm">
+        <span
+          className={`absolute top-0 right-0 left-0 h-[3px] ${
+            current?.role === "支撑"
+              ? "bg-[#1d7a45]"
+              : current?.role === "压力"
+                ? "bg-[#c41e16]"
+                : "bg-[#1e3a8a]"
+          }`}
+        />
+        <div className="px-5 pt-4 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] pb-3">
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${currentTone}`}>
+              <span
+                className={`size-1.5 rounded-full ${
+                  current?.role === "支撑"
+                    ? "bg-[#1d7a45]"
+                    : current?.role === "压力"
+                      ? "bg-[#c41e16]"
+                      : "bg-[#1e3a8a]"
+                }`}
+              />
+              {current ? `当前处于${current.role}区` : "实时行情"}
+            </span>
+            {current ? (
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold tabular-nums tracking-tight text-ink">
+                  {current.low}–{current.high}
+                </span>
+                <StrengthMark strength={current.strength} />
+              </div>
+            ) : null}
+          </div>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:items-end">
+            <div className="rounded-xl border border-black/[0.04] bg-white/80 px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-muted">开盘价</p>
+                {openDate ? <span className="text-[11px] tabular-nums text-faint">ET {openDate}</span> : null}
+              </div>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums tracking-tight text-ink">{formatQuote(open)}</p>
             </div>
-            <div className="sm:text-right">
-              <p className="text-left text-sm font-semibold text-[#0a3d7a] sm:text-right">收盘</p>
-              <div className="mt-1 flex flex-wrap items-end gap-2 sm:justify-end">
-                <p className={`text-3xl font-semibold tabular-nums tracking-tight leading-none sm:text-4xl ${tone}`}>
+
+            <div className="rounded-xl border border-black/[0.05] bg-white px-4 py-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#0a3d7a]">收盘 / 最新</p>
+                {closeDate ? <span className="text-[11px] tabular-nums text-faint">ET {closeDate}</span> : null}
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2">
+                <p className={`text-3xl font-extrabold tabular-nums tracking-tight leading-none ${tone}`}>
                   {formatQuote(close)}
                 </p>
                 {move ? (
                   <span
-                    className={`mb-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${
-                      move.up ? "bg-[#e8f8ef] text-[#00a650]" : move.down ? "bg-bad-soft text-bad" : "bg-bg text-muted"
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${
+                      move.up ? "bg-[#e7f6ee] text-[#008f4c]" : move.down ? "bg-[#fdecec] text-bad" : "bg-black/[0.05] text-muted"
                     }`}
                   >
-                    {move.up ? "↑" : move.down ? "↓" : ""}
-                    {signed(move.delta, 3)} {signed(move.pct, 2)}%
+                    {move.up ? "▲" : move.down ? "▼" : ""}
+                    {signed(move.delta, 3)} ({signed(move.pct, 2)}%)
                   </span>
                 ) : null}
               </div>
-              {closeDate ? <p className="mt-1 text-[11px] text-faint sm:text-right">ET {closeDate}</p> : null}
             </div>
           </div>
-          {notice ? <p className="mt-4 text-sm font-medium leading-6 text-bad">{notice}</p> : null}
+
+          {notice ? (
+            <p className="mt-3 rounded-xl border border-[#f5c2c2]/70 bg-[#fff5f5] px-3.5 py-2 text-xs font-medium leading-5 text-bad">
+              {notice}
+            </p>
+          ) : null}
         </div>
-        {current ? (
-          <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
-            <span className="text-lg font-bold tabular-nums tracking-tight text-ink">
-              {current.low}–{current.high}
-            </span>
-            <StrengthSeal strength={current.strength} />
-          </div>
-        ) : null}
       </div>
-      <ZoneBlock title="支撑" zones={supportZones} editedAt={supportAt} />
+
+      <ZoneBlock title="支撑" zones={supportZones} editedAt={supportAt} close={close} />
     </div>
   );
 }
 
-function ZoneBlock({ title, zones, editedAt }: { title: Side; zones: PlacedZone[]; editedAt?: string }) {
+function ZoneBlock({ title, zones, editedAt, close }: { title: Side; zones: PlacedZone[]; editedAt?: string; close?: string }) {
   const edited = editedAt ? usEasternStamp(editedAt) : "";
+  const price = Number(close);
+  const hasPrice = !!close && Number.isFinite(price);
+  const isSupport = title === "支撑";
+  const accentDot = isSupport ? "bg-[#1d7a45]" : "bg-[#c41e16]";
+  const accentText = isSupport ? "text-[#006747]" : "text-[#9b1c1c]";
+
   return (
     <section>
-      <h3 className="px-1 text-base font-bold text-ink">
-        {title}
-        {edited ? <span className="ml-2 text-xs font-normal text-faint">（{edited}）</span> : null}
-      </h3>
-      {zones.length === 0 ? <p className="px-1 py-3 text-sm text-faint">没有</p> : null}
-      <ul>
-        {zones.map((zone) => (
-          <li
-            key={`${title}-${zone.low}-${zone.high}-${zone.note}`}
-            className={`flex items-center gap-3 border-b border-line px-1 py-3 last:border-0 ${
-              zone.current ? "rounded-xl bg-[#f8efc8]" : ""
-            }`}
-          >
-            <span
-              className={
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-2">
+          <span className={`size-2 rounded-full ${accentDot}`} />
+          <h3 className={`text-sm font-bold tracking-wide ${accentText}`}>{title}区间</h3>
+          <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-semibold text-muted">{zones.length}</span>
+        </div>
+        {edited ? (
+          <span className="rounded-full bg-black/[0.03] px-2.5 py-0.5 text-[11px] tabular-nums text-faint">
+            更新 {edited}
+          </span>
+        ) : null}
+      </div>
+
+      {zones.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-black/[0.08] bg-[#fafafa] px-4 py-4 text-center text-xs text-faint">
+          暂无{title}区间
+        </div>
+      ) : null}
+
+      <ul className="space-y-2">
+        {zones.map((zone) => {
+          const low = Number(zone.low);
+          const high = Number(zone.high);
+          const span = high - low || 1;
+          const pct = hasPrice ? ((price - low) / span) * 100 : -1;
+          const inRange = hasPrice && pct >= 0 && pct <= 100;
+          const nearRange = hasPrice && !inRange;
+          const clampPct = Math.max(0, Math.min(100, pct));
+          const barFill = isSupport ? "#1d7a45" : "#c41e16";
+          const barTrack = isSupport ? "rgba(29,122,69,0.14)" : "rgba(196,30,22,0.14)";
+          const dotRing = isSupport ? "#dcf0e4" : "#fde8e6";
+          const dist = hasPrice ? distanceBadge(zone, price) : null;
+          const activeCard = isSupport
+            ? "border-[#a7dcc0] bg-gradient-to-br from-[#eefaf3] via-[#f6fcf8] to-white shadow-sm"
+            : "border-[#f0c78a] bg-gradient-to-br from-[#fff8e6] via-[#fffcf2] to-white shadow-sm";
+
+          return (
+            <li
+              key={`${title}-${zone.low}-${zone.high}-${zone.note}`}
+              className={`relative overflow-hidden rounded-2xl border px-4 py-3 transition-all ${
                 zone.current
-                  ? "w-32 shrink-0 text-lg font-bold tabular-nums tracking-tight"
-                  : "w-32 shrink-0 text-lg font-bold tabular-nums tracking-tight text-ink"
-              }
+                  ? activeCard
+                  : "border-black/[0.05] bg-[#f8f9fb]/80 hover:border-black/[0.1] hover:bg-white"
+              }`}
             >
-              {zone.low}–{zone.high}
-            </span>
-            <StrengthMark strength={zone.strength} />
-            {isRightBreak(zone.note) ? (
-              <span className="rounded-full bg-ink px-2 py-0.5 text-xs font-bold text-surface">右侧</span>
-            ) : null}
-            {zone.note ? <span className="text-base font-black text-[#1a4b7a]">{zone.note}</span> : null}
-            {zone.current ? (
-              <span className="ml-auto select-none pr-1 font-brush text-4xl leading-none text-[#d2b15c]">{title}</span>
-            ) : null}
-          </li>
-        ))}
+              <span
+                className={`absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-r-full ${
+                  zone.current ? (isSupport ? "bg-[#1d7a45]" : "bg-[#d97706]") : isSupport ? "bg-[#1d7a45]/40" : "bg-[#c41e16]/40"
+                }`}
+              />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="min-w-[7.5rem] text-lg font-bold tabular-nums tracking-tight text-ink">
+                  {zone.low}–{zone.high}
+                </span>
+                <StrengthMark strength={zone.strength} />
+                {isRightBreak(zone.note) ? (
+                  <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-bold text-surface">右侧</span>
+                ) : null}
+                {zone.note ? <span className="text-sm font-bold text-[#1a4b7a]">{zone.note}</span> : null}
+                {zone.current ? (
+                  <span
+                    className={`ml-auto rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      isSupport ? "bg-[#1d7a45]/12 text-[#006747]" : "bg-[#d97706]/15 text-[#92400e]"
+                    }`}
+                  >
+                    当前区间
+                  </span>
+                ) : dist ? (
+                  <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${dist.tone}`}>
+                    {dist.text}
+                  </span>
+                ) : null}
+              </div>
+
+              {zone.current && hasPrice ? (
+                <div className="mt-3 rounded-xl bg-white/75 px-3 py-2.5 border border-black/[0.04]">
+                  <div className="relative h-2.5 w-full overflow-hidden rounded-full" style={{ background: barTrack }}>
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
+                      style={{ width: `${clampPct}%`, background: barFill, opacity: 0.7 }}
+                    />
+                    <span
+                      className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-[2.5px] shadow-sm transition-all duration-500"
+                      style={{
+                        left: `${clampPct}%`,
+                        background: barFill,
+                        borderColor: dotRing,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-faint">
+                    <span>下沿 {zone.low}</span>
+                    <span className="font-bold" style={{ color: barFill }}>
+                      现价 {price.toFixed(2)}
+                      {inRange
+                        ? ` · 位于区间 ${Math.round(pct)}%`
+                        : nearRange && price < low
+                          ? " · 低于区间"
+                          : " · 高于区间"}
+                    </span>
+                    <span>上沿 {zone.high}</span>
+                  </div>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
-}
-
-function StrengthSeal({ strength }: { strength: Zone["strength"] }) {
-  return <StrengthMark strength={strength} large />;
 }
 
 function StrengthMark({ strength, large = false }: { strength: Zone["strength"]; large?: boolean }) {
@@ -182,7 +313,7 @@ function StrengthMark({ strength, large = false }: { strength: Zone["strength"];
             : "";
   if (!tone) return null;
   const size = large
-    ? "inline-flex h-11 min-w-11 items-center justify-center px-2 text-base font-semibold"
-    : "inline-flex h-6 min-w-6 items-center justify-center px-1.5 text-xs font-medium";
+    ? "inline-flex h-9 min-w-9 items-center justify-center px-2.5 text-sm font-semibold"
+    : "inline-flex h-6 min-w-6 items-center justify-center px-2 text-xs font-semibold";
   return <span className={`${size} rounded-full ${tone}`}>{strength}</span>;
 }

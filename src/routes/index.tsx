@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { RequireAccess } from "@/components/require-access";
 import { TickerLogo } from "@/components/ticker-logo";
@@ -8,17 +8,17 @@ import { ZoneChain } from "@/components/zones";
 import { useShortcutLabel } from "@/components/command-search";
 import { firstArrival, noteStockClick } from "@/lib/access";
 import { btcQuote, indexQuote, oilQuote, type BtcQuote } from "@/lib/btc";
-import { currentZoneLabel, etDateLabel, listedBoard, parseBrief, parseValueBand, rightBreakZone, type WatchState } from "@/lib/brief";
+import { currentZoneLabel, etDateLabel, isRightBreak, listedBoard, parseBrief, parseValueBand, rightBreakZone, usEasternStamp, type WatchState } from "@/lib/brief";
 import { ThreeCandleCard } from "@/components/three-candle";
 import { getBoardSparks, getYahooFacts, type YahooFacts } from "@/lib/yahoo";
 import { listHome, type BreakoutExit, type Level, type WatchMove } from "@/lib/levels";
 
 export const Route = createFileRoute("/")({ component: Home });
 
-const boards: { key: WatchState; title: string; tone: string }[] = [
-  { key: "右侧突破", title: "Breakout", tone: "text-[#006747]" },
-  { key: "破位走空", title: "Breakdown", tone: "text-[#9b1c1c]" },
-  { key: "破位走弱", title: "Weakening", tone: "text-[#c2410c]" },
+const boards: { key: WatchState; title: string; subtitle: string; tone: string; topBar: string; bar: string }[] = [
+  { key: "右侧突破", title: "Breakout", subtitle: "放量站上右侧突破区", tone: "text-[#006747]", topBar: "bg-[#1d7a45]", bar: "bg-[#1d7a45]" },
+  { key: "破位走空", title: "Breakdown", subtitle: "跌破核心支撑走空", tone: "text-[#9b1c1c]", topBar: "bg-[#c41e16]", bar: "bg-[#c41e16]" },
+  { key: "破位走弱", title: "Weakening", subtitle: "跌破趋势支撑转弱", tone: "text-[#c2410c]", topBar: "bg-[#ea580c]", bar: "bg-[#ea580c]" },
 ];
 
 function money(value: number, digits = 2) {
@@ -32,18 +32,27 @@ function FearGreed() {
     let alive = true;
     const load = async () => {
       try {
-        const response = await fetch("https://production.dataviz.cnn.io/index/fearandgreed/graphdata");
+        const response = await fetch("https://raw.githubusercontent.com/chirag127/fear-greed-index-api/main/data/latest.json");
         const json = await response.json();
-        const fg = json.fear_and_greed;
-        if (alive && fg) {
-          setData({ score: Math.round(fg.score), rating: fg.rating, prev: Math.round(fg.previous_close) });
+        const fg = json.headline?.["cnn-fng"];
+        if (alive && fg?.value) {
+          const labels: Record<string, string> = { "Extreme Fear": "extreme fear", "Fear": "fear", "Neutral": "neutral", "Greed": "greed", "Extreme Greed": "extreme greed" };
+          setData({ score: Math.round(fg.value), rating: labels[fg.zone?.label] ?? "neutral", prev: Math.round(fg.previous ?? fg.value) });
         }
       } catch {
         /* ignore */
       }
     };
+    const isTradingDay = () => {
+      const now = new Date();
+      const et = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+      const day = et.getDay();
+      return day >= 1 && day <= 5;
+    };
     load();
-    const id = setInterval(load, 5 * 60 * 1000);
+    const id = setInterval(() => {
+      if (isTradingDay()) load();
+    }, 60 * 60 * 1000);
     return () => {
       alive = false;
       clearInterval(id);
@@ -51,7 +60,7 @@ function FearGreed() {
   }, []);
 
   if (!data) {
-    return <div className="h-[92px] animate-pulse rounded-2xl bg-[#cc0000]/80" />;
+    return <div className="h-[116px] animate-pulse rounded-3xl bg-gradient-to-br from-[#cc0000] to-[#990000]" />;
   }
 
   const labels: Record<string, string> = {
@@ -62,30 +71,61 @@ function FearGreed() {
     "extreme greed": "极度贪婪",
   };
 
+  const score = Math.max(0, Math.min(100, data.score));
+  const needleDeg = -90 + (score / 100) * 180;
+  const activeSeg = score <= 25 ? 0 : score <= 45 ? 1 : score <= 55 ? 2 : score <= 75 ? 3 : 4;
+  // 5-segment CNN-style semicircle gauge (center 60,60, r=44)
+  const segments = [
+    { d: "M 16 60 A 44 44 0 0 1 24.4 34.1", color: "rgba(255,255,255,0.38)" },
+    { d: "M 27.6 30.3 A 44 44 0 0 1 46.4 18.2", color: "rgba(255,255,255,0.52)" },
+    { d: "M 51.2 16.9 A 44 44 0 0 1 68.8 16.9", color: "rgba(255,255,255,0.68)" },
+    { d: "M 73.6 18.2 A 44 44 0 0 1 92.4 30.3", color: "rgba(255,255,255,0.84)" },
+    { d: "M 95.6 34.1 A 44 44 0 0 1 104 60", color: "#ffffff" },
+  ];
+
   return (
-    <div className="relative flex h-[92px] items-center gap-3 overflow-hidden rounded-2xl bg-[#cc0000] px-3 py-3 text-white shadow-sm">
-      <div className="relative size-14 shrink-0">
-        <svg viewBox="0 0 100 100" className="size-full -rotate-90">
-          <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="10" />
-          <circle
-            cx="50"
-            cy="50"
-            r="40"
-            fill="none"
-            stroke="#fff"
-            strokeWidth="10"
-            strokeLinecap="round"
-            strokeDasharray={`${(data.score / 100) * 251} 251`}
-          />
+    <div className="relative flex h-[116px] items-center gap-3 overflow-hidden rounded-3xl bg-gradient-to-br from-[#cc0000] via-[#b80000] to-[#8f0000] px-3.5 py-3 text-white card-shadow board-lift">
+      <div className="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full bg-white/[0.06]" />
+      <span className="pointer-events-none absolute -right-1 -bottom-2.5 text-[42px] font-black leading-none tracking-tighter text-white/[0.14] select-none">
+        CNN
+      </span>
+      <div className="relative flex w-[92px] shrink-0 flex-col items-center justify-center">
+        <svg viewBox="0 0 120 72" className="w-[92px] overflow-visible" aria-hidden="true">
+          {segments.map((seg, idx) => (
+            <path
+              key={idx}
+              d={seg.d}
+              fill="none"
+              stroke={idx === activeSeg ? "#ffffff" : seg.color}
+              strokeWidth={idx === activeSeg ? "9.5" : "7"}
+              strokeLinecap="round"
+              opacity={idx === activeSeg ? 1 : 0.48}
+            />
+          ))}
+          <g
+            style={{
+              transform: `rotate(${needleDeg}deg)`,
+              transformOrigin: "60px 60px",
+              transition: "transform 0.7s cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          >
+            <polygon points="58,60 62,60 60.6,23 59.4,23" fill="#ffffff" />
+          </g>
+          <circle cx="60" cy="60" r="5" fill="#ffffff" />
+          <circle cx="60" cy="60" r="2.2" fill="#b80000" />
         </svg>
-        <span className="absolute inset-0 grid place-items-center text-base font-bold tabular-nums">{data.score}</span>
+        <span className="-mt-0.5 text-lg font-extrabold leading-none tabular-nums text-white">{score}</span>
       </div>
-      <div className="min-w-0">
-        <p className="truncate text-sm font-bold">{labels[data.rating] ?? data.rating}</p>
-        <p className="text-[11px] text-white/70">Fear & Greed</p>
-        <p className="mt-1 text-[11px] text-white/60">昨日 {data.prev}</p>
+      <div className="relative min-w-0 flex-1">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/75">Fear & Greed</p>
+        <p className="mt-0.5 truncate text-base font-bold text-white">{labels[data.rating] ?? data.rating}</p>
+        <p className="mt-1 text-xs tabular-nums text-white/80">
+          昨日 {data.prev}
+          <span className="ml-1.5 font-semibold text-white">
+            {score > data.prev ? "↑" : score < data.prev ? "↓" : "→"}
+          </span>
+        </p>
       </div>
-      <span className="absolute right-3 bottom-2 text-lg font-black leading-none tracking-tight">CNN</span>
     </div>
   );
 }
@@ -106,11 +146,104 @@ function DxyCard() {
   return <LiveCard kind="dxy" />;
 }
 
+function AssetWatermark({ kind }: { kind: keyof typeof liveStyle }) {
+  if (kind === "wti") {
+    return (
+      <svg
+        viewBox="0 0 64 64"
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-2 -bottom-2 size-20 text-[#926115]/[0.11]"
+      >
+        <path
+          fill="currentColor"
+          d="M32 6C32 6 16 24.4 16 37a16 16 0 0 0 32 0C48 24.4 32 6 32 6zm-5.5 35.5a6.5 6.5 0 0 1-3.8-5.9c0-2.1.8-4.5 2-6.8-.1 3.7 1.3 7.5 4.2 10.2.8.7.2 2.9-2.4 2.5z"
+        />
+      </svg>
+    );
+  }
+  if (kind === "btc") {
+    return (
+      <svg
+        viewBox="0 0 64 64"
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-2 -bottom-2 size-20 text-[#d48806]/[0.11]"
+      >
+        <circle cx="32" cy="32" r="24" fill="none" stroke="currentColor" strokeWidth="3.5" />
+        <path
+          fill="currentColor"
+          d="M35.5 28.8c1.9-.9 3-2.5 2.7-4.8-.4-2.8-2.6-4-6.2-4.2V16h-2.6v3.7h-2.1V16h-2.6v3.7h-4.7v2.7h2.1c1 0 1.3.5 1.3 1.2v16.7c0 .7-.3 1.2-1.2 1.2h-2.2V44h4.7v4h2.6v-4h2.1v4h2.6v-4c4.7-.3 7.6-2.2 8-5.8.3-2.9-1-4.8-3.7-5.4zm-6.1-6.3c2.2 0 4 .5 4 2.6s-1.8 2.6-4 2.6h-2.1v-5.2h2.1zm.5 18.8h-2.6v-6h2.6c2.6 0 4.6.6 4.6 3s-2 3-4.6 3z"
+        />
+      </svg>
+    );
+  }
+  if (kind === "vix") {
+    return (
+      <svg
+        viewBox="0 0 64 64"
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-1 -bottom-2 size-20 text-[#4f46e5]/[0.11]"
+      >
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M6 36h10l6-16 8 28 8-34 7 22h13"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      aria-hidden="true"
+      className="pointer-events-none absolute -right-2 -bottom-2 size-20 text-[#1d4ed8]/[0.1]"
+    >
+      <circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" strokeWidth="3" />
+      <ellipse cx="32" cy="32" rx="10" ry="22" fill="none" stroke="currentColor" strokeWidth="2.4" />
+      <path d="M10 32h44M14 21h36M14 43h36" fill="none" stroke="currentColor" strokeWidth="2.2" />
+    </svg>
+  );
+}
+
 const liveStyle = {
-  btc: { title: "BTC/USDT", source: "BINANCE", accent: "text-[#F0B90B]", bg: "bg-[#0b0e11]", prefix: "$", every: 500 },
-  vix: { title: "VIX", source: "CBOE", accent: "text-white", bg: "bg-[#141820]", prefix: "", every: 10000 },
-  wti: { title: "WTI", source: "BINANCE", accent: "text-[#e8c37a]", bg: "bg-[#1a140c]", prefix: "$", every: 500 },
-  dxy: { title: "DXY", source: "ICE", accent: "text-[#9ecbff]", bg: "bg-[#102033]", prefix: "", every: 10000 },
+  btc: {
+    title: "BTC/USDT",
+    source: "BINANCE",
+    accent: "text-[#b7791f]",
+    badge: "bg-[#f0b90b]/15 text-[#9c6709]",
+    bg: "border-[#f0b90b]/20 bg-gradient-to-br from-[#fffcf2] via-white to-[#fff5d6]",
+    prefix: "$",
+    every: 500,
+  },
+  vix: {
+    title: "VIX",
+    source: "CBOE",
+    accent: "text-[#4338ca]",
+    badge: "bg-[#4f46e5]/10 text-[#4338ca]",
+    bg: "border-[#4f46e5]/15 bg-gradient-to-br from-[#f6f7ff] via-white to-[#eceeff]",
+    prefix: "",
+    every: 10000,
+  },
+  wti: {
+    title: "WTI 原油",
+    source: "BINANCE",
+    accent: "text-[#8a5a14]",
+    badge: "bg-[#b47b2b]/15 text-[#7c4d0e]",
+    bg: "border-[#b47b2b]/20 bg-gradient-to-br from-[#fdf9f2] via-white to-[#f7ecd8]",
+    prefix: "$",
+    every: 500,
+  },
+  dxy: {
+    title: "DXY",
+    source: "ICE",
+    accent: "text-[#1e40af]",
+    badge: "bg-[#2563eb]/10 text-[#1e40af]",
+    bg: "border-[#2563eb]/15 bg-gradient-to-br from-[#f3f8ff] via-white to-[#e6f0ff]",
+    prefix: "",
+    every: 10000,
+  },
 } as const;
 
 function LiveCard({ kind }: { kind: keyof typeof liveStyle }) {
@@ -138,22 +271,28 @@ function LiveCard({ kind }: { kind: keyof typeof liveStyle }) {
 
   const up = (quote?.change ?? 0) > 0;
   const down = (quote?.change ?? 0) < 0;
-  const tone = up ? "text-[#0ecb81]" : down ? "text-[#f6465d]" : "text-white";
+  const tone = up ? "text-[#008f4c]" : down ? "text-bad" : "text-ink";
+  const changeBg = up ? "bg-[#e7f6ee] text-[#008f4c]" : down ? "bg-[#fdecec] text-bad" : "bg-black/[0.05] text-muted";
 
   return (
-    <div className={`relative flex h-[92px] flex-col justify-center overflow-hidden rounded-2xl px-3 py-3 text-white shadow-sm ${style.bg}`}>
-      <div className="flex items-center justify-between gap-2">
-        <p className={`text-xs font-semibold tracking-wide ${style.accent}`}>{style.title}</p>
-        <span className="text-[10px] font-bold text-white/50">{style.source}</span>
+    <div className={`relative flex h-[116px] flex-col justify-between overflow-hidden rounded-3xl border px-4 py-3.5 card-shadow board-lift ${style.bg}`}>
+      <AssetWatermark kind={kind} />
+      <div className="relative flex items-center justify-between gap-2">
+        <span className={`text-sm font-bold tracking-wide ${style.accent}`}>{style.title}</span>
+        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide ${style.badge}`}>{style.source}</span>
       </div>
-      <p className={`mt-1 text-xl font-bold tabular-nums leading-none ${tone}`}>
+      <p className={`relative text-2xl font-bold tabular-nums leading-none tracking-tight ${tone}`}>
         {quote ? `${style.prefix}${money(quote.price)}` : "—"}
       </p>
-      <p className={`mt-1.5 text-xs tabular-nums ${tone}`}>
-        {quote
-          ? `${quote.change > 0 ? "+" : ""}${money(quote.change)}  ${quote.percent > 0 ? "+" : ""}${quote.percent.toFixed(2)}%`
-          : "连接中"}
-      </p>
+      <div className="relative flex items-center">
+        {quote ? (
+          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${changeBg}`}>
+            {quote.change > 0 ? "+" : ""}{money(quote.change)}  {quote.percent > 0 ? "+" : ""}{quote.percent.toFixed(2)}%
+          </span>
+        ) : (
+          <span className="text-xs text-faint">连接中…</span>
+        )}
+      </div>
     </div>
   );
 }
@@ -360,7 +499,7 @@ function Home() {
             {needle && rows && !shown ? <p className="mt-6 text-sm text-ink">无观察结果，敬请期待</p> : null}
           </section>
           {needle || (focus && focus !== "持仓") ? null : (
-            <div className="mx-auto mt-6 grid max-w-6xl grid-cols-2 gap-3 lg:grid-cols-5">
+            <div className="mx-auto mt-8 grid max-w-6xl grid-cols-2 gap-4 lg:grid-cols-5">
               <FearGreed />
               <BtcCard />
               <VixCard />
@@ -407,7 +546,7 @@ function Home() {
           />
         ) : (
           <>
-            <section className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <section className="mt-8 grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
               {boards.map((board) => (
                 <Board
                   key={board.key}
@@ -465,6 +604,7 @@ function priceTone(level: Level) {
 }
 
 function MiniSpark({ points, up }: { points?: number[]; up: boolean | null }) {
+  const gradId = useId();
   if (!points || points.length < 2) return <span className="block h-9" />;
   const min = Math.min(...points);
   const max = Math.max(...points);
@@ -476,10 +616,19 @@ function MiniSpark({ points, up }: { points?: number[]; up: boolean | null }) {
       return `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
     })
     .join(" ");
-  const color = up === null ? "#8b9096" : up ? "#1d7a45" : "#d64545";
+  const color = up === null ? "#b0b5bb" : up ? "#1d7a45" : "#d64545";
+  const areaPath = `${line} L140 34 L0 34 Z`;
+  const areaColor = up === null ? "rgba(176,181,187,0.08)" : up ? "rgba(29,122,69,0.12)" : "rgba(214,69,69,0.12)";
   return (
     <svg viewBox="0 0 140 36" className="h-9 w-full" aria-hidden="true">
-      <path d={line} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={areaColor} />
+          <stop offset="100%" stopColor="transparent" />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <path d={line} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }
@@ -490,6 +639,91 @@ function moveOf(level: Level) {
   if (!Number.isFinite(close) || !Number.isFinite(open)) return { up: null as boolean | null, arrow: "" };
   if (close === open) return { up: null, arrow: "—" };
   return close > open ? { up: true, arrow: "▲" } : { up: false, arrow: "▼" };
+}
+
+function PositionBar({ brief, close }: { brief: string; close: string }) {
+  const parsed = parseBrief(brief);
+  const price = Number(close);
+  const zones = [
+    ...parsed.support.map((z) => ({
+      low: Number(z.low),
+      high: Number(z.high),
+      kind: isRightBreak(z.note) ? ("右侧" as const) : ("支撑" as const),
+    })),
+    ...parsed.resistance.map((z) => ({
+      low: Number(z.low),
+      high: Number(z.high),
+      kind: isRightBreak(z.note) ? ("右侧" as const) : ("压力" as const),
+    })),
+  ].filter((z) => Number.isFinite(z.low) && Number.isFinite(z.high) && z.high >= z.low);
+
+  if (zones.length === 0) return null;
+
+  const hasPrice = close.trim() !== "" && Number.isFinite(price);
+  let target = zones.find((z) => hasPrice && price >= z.low && price <= z.high) ?? null;
+  if (!target && hasPrice) {
+    target = zones.reduce((best, z) => {
+      const dist = (item: typeof z) => (price < item.low ? item.low - price : price > item.high ? price - item.high : 0);
+      return dist(z) < dist(best) ? z : best;
+    });
+  }
+  if (!target) target = zones[0];
+
+  const span = target.high - target.low || 1;
+  const rawPct = hasPrice ? ((price - target.low) / span) * 100 : 50;
+  const arrowPct = Math.max(2, Math.min(98, rawPct));
+
+  const barBg =
+    target.kind === "支撑"
+      ? "bg-[#1d7a45]/25"
+      : target.kind === "右侧"
+        ? "bg-[#d97706]/25"
+        : "bg-[#c41e16]/25";
+  const dotBg =
+    target.kind === "支撑"
+      ? "bg-[#1d7a45]"
+      : target.kind === "右侧"
+        ? "bg-[#d97706]"
+        : "bg-[#c41e16]";
+  const fillBg =
+    target.kind === "支撑"
+      ? "bg-[#1d7a45]"
+      : target.kind === "右侧"
+        ? "bg-[#d97706]"
+        : "bg-[#c41e16]";
+
+  return (
+    <span className="mt-2.5 block">
+      <span className="relative block pt-2.5">
+        {hasPrice ? (
+          <span
+            className="absolute top-0 -translate-x-1/2 text-[9px] leading-none text-ink"
+            style={{ left: `${arrowPct}%` }}
+            aria-hidden="true"
+          >
+            ▼
+          </span>
+        ) : null}
+        <span className={`relative block h-1.5 w-full overflow-hidden rounded-full ${barBg}`}>
+          {hasPrice ? (
+            <span
+              className={`absolute top-0 bottom-0 left-0 rounded-full ${fillBg}`}
+              style={{ width: `${Math.max(0, Math.min(100, rawPct))}%` }}
+            />
+          ) : null}
+        </span>
+      </span>
+      <span className="mt-1 flex items-center justify-between text-[10px] leading-none text-faint">
+        <span className="inline-flex items-center gap-1">
+          <span className={`size-1.5 rounded-full ${dotBg}`} />
+          {target.kind} {target.low}–{target.high}
+        </span>
+        {hasPrice && (price < target.low || price > target.high) ? (
+          <span>{price < target.low ? "低于区间" : "高于区间"}</span>
+        ) : null}
+      </span>
+    </span>
+  );
 }
 
 function zoneLine(level: Level) {
@@ -517,14 +751,26 @@ function Board({
   const shown = open
     ? rows.filter((level) => level.ticker.toLowerCase().includes(filter.trim().toLowerCase()))
     : rows.slice(0, 5);
+  const boardInfo = boards.find((board) => board.title === title);
+  const topBar = boardInfo?.topBar ?? "bg-[#1d7a45]";
+  const barColor = boardInfo?.bar ?? "bg-[#1d7a45]";
   return (
-    <section className={open ? "mt-8" : "rounded-3xl bg-surface p-4 card-shadow"}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className={`font-latin text-xl font-semibold tracking-wide ${tone}`}>
-          {title} <span className="text-sm">+ {rows.length}</span>
-        </h2>
+    <section className={open ? "mt-8" : "relative overflow-hidden rounded-3xl border border-black/[0.05] bg-white p-5 card-shadow-lg board-lift"}>
+      {!open ? <span className={`absolute top-0 right-6 left-6 h-[3px] rounded-b-full ${topBar}`} /> : null}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h2 className={`font-latin text-xl font-semibold tracking-wide ${tone}`}>
+              {title}
+            </h2>
+            <span className="rounded-full bg-[#f4f5f7] px-2 py-0.5 text-xs font-bold text-muted">{rows.length}</span>
+          </div>
+          {!open && boardInfo?.subtitle ? (
+            <p className="mt-0.5 text-[11px] text-faint">{boardInfo.subtitle}</p>
+          ) : null}
+        </div>
         {open ? (
-          <button type="button" onClick={onToggle} className="text-sm text-[#3d6f8f]">
+          <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
             返回
           </button>
         ) : null}
@@ -534,10 +780,10 @@ function Board({
           value={filter}
           placeholder="Search this list"
           onChange={(event) => setFilter(event.target.value)}
-          className="mt-4 h-11 w-full max-w-sm rounded-full border border-black/10 bg-white px-4 text-sm outline-none"
+          className="mt-5 h-11 w-full max-w-sm rounded-full border border-black/8 bg-white/80 px-4 text-sm outline-none backdrop-blur-sm placeholder:text-faint"
         />
       ) : null}
-      <div className={open ? "mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" : "mt-3 space-y-2"}>
+      <div className={open ? "mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" : "mt-4 space-y-2"}>
         {shown.map((level) => {
           const move = moveOf(level);
           const tonePrice = move.up === null ? "text-ink" : move.up ? "text-[#00a650]" : "text-bad";
@@ -549,29 +795,38 @@ function Board({
               key={level.id}
               type="button"
               onClick={() => onOpen(level)}
-              className="w-full rounded-2xl bg-white px-3 py-3 text-left transition-colors hover:bg-[#e7f6ee]"
+              className={`relative w-full overflow-hidden rounded-2xl border border-black/[0.04] py-2.5 pr-3.5 pl-4 text-left transition-all hover:bg-white hover:shadow-md ${open ? "bg-white" : "bg-[#f8f9fa]"}`}
             >
-              <span className="flex items-center gap-2">
-                <TickerLogo ticker={level.ticker} />
-                <span className="text-lg font-bold tracking-tight text-ink">{level.ticker}</span>
-              </span>
-              <MiniSpark points={sparks[level.ticker.toUpperCase()]} up={move.up} />
-              <span className="flex items-end justify-between gap-3 whitespace-nowrap">
-                <span className="min-w-0 truncate text-sm font-semibold text-[#3c4348]">{zone || (right ? `右侧 ${right.low}–${right.high}` : "")}</span>
+              <span className={`absolute top-2.5 bottom-2.5 left-1.5 w-[3px] rounded-full ${barColor}`} />
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <TickerLogo ticker={level.ticker} />
+                  <span className="truncate text-base font-bold tracking-tight text-ink">{level.ticker}</span>
+                </span>
                 <span className={`shrink-0 text-sm font-bold tabular-nums ${tonePrice}`}>
                   {move.arrow} {level.lastClose || "—"}
                 </span>
               </span>
-              <span className="mt-1 block whitespace-nowrap text-[11px] text-faint">{when ? `ET ${when}` : ""}</span>
+              <span className="mt-1.5 flex items-baseline justify-between gap-2 whitespace-nowrap">
+                <span className="min-w-0 truncate text-xs font-semibold text-[#4b5563]">
+                  {zone || (right ? `右侧 ${right.low}–${right.high}` : "—")}
+                </span>
+                <span className={`shrink-0 text-[11px] tabular-nums text-faint`}>{when ? `ET ${when}` : ""}</span>
+              </span>
+              <PositionBar brief={level.brief} close={level.lastClose} />
             </button>
           );
         })}
-        {rows.length === 0 ? <p className="py-6 text-center text-sm text-muted">暂无</p> : null}
+        {rows.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-black/[0.08] bg-[#fafafa] py-7 text-center">
+            <p className="text-xs font-medium text-faint">暂无触发信号</p>
+          </div>
+        ) : null}
       </div>
       {!open && rows.length > 5 ? (
-        <div className="mt-3 text-right">
-          <button type="button" onClick={onToggle} className="text-sm text-[#3d6f8f]">
-            查看全部
+        <div className="mt-4 text-right">
+          <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
+            查看全部 →
           </button>
         </div>
       ) : null}
@@ -591,7 +846,7 @@ function Changes({
   onOpen: (ticker: string) => void;
 }) {
   const sorted = [...moves].sort((a, b) => b.movedAt.localeCompare(a.movedAt));
-  const preview = sorted.slice(0, 8);
+  const preview = sorted.slice(0, 6);
   const groups: { day: string; items: WatchMove[] }[] = [];
   for (const move of sorted) {
     const day = etDateLabel(move.movedAt) || "—";
@@ -600,11 +855,18 @@ function Changes({
     else groups.push({ day, items: [move] });
   }
   return (
-    <section className={open ? "mt-8" : "rounded-3xl bg-surface p-4 card-shadow"}>
-      <div className="flex items-baseline justify-between">
-        <h2 className="font-latin text-xl font-semibold tracking-wide text-[#006747]">Changes</h2>
+    <section className={open ? "mt-8" : "relative overflow-hidden rounded-3xl border border-black/[0.05] bg-white p-5 card-shadow-lg board-lift"}>
+      {!open ? <span className="absolute top-0 right-6 left-6 h-[3px] rounded-b-full bg-[#1e3a8a]" /> : null}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h2 className="font-latin text-xl font-semibold tracking-wide text-[#1e3a8a]">Changes</h2>
+            <span className="rounded-full bg-[#f4f5f7] px-2 py-0.5 text-xs font-bold text-muted">{sorted.length}</span>
+          </div>
+          {!open ? <p className="mt-0.5 text-[11px] text-faint">近期点位与状态变动</p> : null}
+        </div>
         {open ? (
-          <button type="button" onClick={onToggle} className="text-sm text-[#3d6f8f]">
+          <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
             返回
           </button>
         ) : null}
@@ -614,18 +876,18 @@ function Changes({
           {groups.map((group) => (
             <div key={group.day}>
               <p className="text-sm font-semibold tracking-wide text-[#1e3a8a]">ET {group.day}</p>
-              <div className="mt-3 grid grid-cols-4 gap-2 sm:gap-3 md:grid-cols-4 xl:grid-cols-6">
+              <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3 md:grid-cols-4 xl:grid-cols-6">
                 {group.items.map((move) => (
                   <ChangeCard key={move.id} move={move} onOpen={onOpen} />
                 ))}
               </div>
             </div>
           ))}
-          {groups.length === 0 ? <p className="py-6 text-center text-sm text-muted">暂无</p> : null}
+          {groups.length === 0 ? <p className="py-8 text-center text-sm text-muted">暂无</p> : null}
         </div>
       ) : (
-        <div className="relative mt-3">
-          <span className="absolute top-2 bottom-2 left-[7px] w-px bg-[#c5d0dc]" />
+        <div className="relative mt-4">
+          <span className="absolute top-2 bottom-2 left-[7px] w-px bg-[#d6dee6]" />
           <span className="absolute top-0 left-[3px] text-[10px] leading-none text-[#1e3a8a]">▲</span>
           <div className="space-y-1">
             {preview.map((move) => (
@@ -633,16 +895,16 @@ function Changes({
                 key={move.id}
                 type="button"
                 onClick={() => onOpen(move.ticker)}
-                className="relative w-full py-2 pl-6 text-left transition-colors hover:bg-[#e7f6ee]"
+                className="relative w-full rounded-xl py-2 pr-2 pl-6 text-left transition-all hover:bg-[#f6f8fb]"
               >
-                <span className="absolute top-4 left-[4px] size-[7px] rounded-full bg-[#1e3a8a]" />
+                <span className="absolute top-4 left-[4px] size-[7px] rounded-full bg-[#1e3a8a] ring-2 ring-white" />
                 <span className="flex items-center gap-2">
                   <TickerLogo ticker={move.ticker} />
                   <span className="font-bold text-ink">{move.ticker}</span>
                 </span>
-                <span className="mt-1 block text-sm text-muted">
+                <span className="mt-1 block text-xs leading-5 text-muted">
                   {move.action === "加入" ? "增加到" : "从"}
-                  <span className="font-bold text-[#1e3a8a]">{move.board}</span>
+                  <span className="mx-0.5 font-bold text-[#1e3a8a]">{move.board}</span>
                   {move.action === "加入" ? "" : "移除"}
                 </span>
                 <span className="mt-0.5 block whitespace-nowrap text-[11px] text-faint">
@@ -651,11 +913,11 @@ function Changes({
               </button>
             ))}
           </div>
-          {preview.length === 0 ? <p className="py-6 text-center text-sm text-muted">暂无</p> : null}
-          {sorted.length > 8 ? (
-            <div className="mt-2 text-right">
-              <button type="button" onClick={onToggle} className="text-sm text-[#3d6f8f]">
-                查看全部
+          {preview.length === 0 ? <p className="py-8 text-center text-sm text-muted">暂无</p> : null}
+          {sorted.length > 6 ? (
+            <div className="mt-4 text-right">
+              <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
+                查看全部 →
               </button>
             </div>
           ) : null}
@@ -671,13 +933,13 @@ function ChangeCard({ move, onOpen }: { move: WatchMove; onOpen: (ticker: string
     <button
       type="button"
       onClick={() => onOpen(move.ticker)}
-      className="group flex flex-col gap-2 rounded-2xl border border-black/5 bg-white px-3 py-3 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#b7e0c2] hover:shadow-md"
+      className="group flex flex-col gap-1.5 rounded-2xl border border-black/5 bg-white px-2.5 py-2.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#b7e0c2] hover:shadow-md sm:gap-2 sm:px-3 sm:py-3"
     >
-      <span className="flex items-center gap-2">
+      <span className="flex items-center gap-1.5 sm:gap-2">
         <TickerLogo ticker={move.ticker} />
-        <span className="truncate text-base font-bold text-ink">{move.ticker}</span>
+        <span className="truncate text-sm font-bold text-ink sm:text-base">{move.ticker}</span>
       </span>
-      <span className="text-xs leading-5 text-muted">
+      <span className="truncate text-[11px] leading-4 text-muted sm:text-xs sm:leading-5">
         {added ? "增加到" : "从"}
         <span className="mx-0.5 font-bold text-[#1e3a8a]">{move.board}</span>
         {added ? "" : "移除"}
@@ -708,75 +970,113 @@ function Holdings({
   const total = openPnl + realized;
   const base = cost + exits.reduce((sum, exit) => sum + (Number(exit.cost) || 0), 0);
   const pnl = base > 0 ? (total / base) * 100 : 0;
-  const tone = pnl > 0 ? "text-[#00a650]" : pnl < 0 ? "text-bad" : "text-muted";
+  const pnlBadge =
+    pnl > 0
+      ? "bg-[#e7f6ee] text-[#00a650]"
+      : pnl < 0
+        ? "bg-[#fdecec] text-bad"
+        : "bg-black/[0.05] text-muted";
   const shown = open ? rows : rows.slice(0, 6);
   const [panel, setPanel] = useState<"持仓" | "止盈" | "止损">("持仓");
   const wins = exits.filter((exit) => exit.kind === "止盈");
   const losses = exits.filter((exit) => exit.kind === "止损");
+
   return (
-    <section className="mt-6 rounded-3xl bg-surface p-4 card-shadow">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="font-latin text-xl font-semibold tracking-wide text-[#006747]">
-          {panel === "持仓" ? "Holdings" : panel === "止盈" ? "历史止盈" : "历史止损"}
-        </h2>
-        {panel === "持仓" ? (
-          <p className={`text-lg font-bold tabular-nums ${tone}`}>{rows.length || exits.length ? `${pnl > 0 ? "+" : ""}${pnl.toFixed(2)}%` : ""}</p>
-        ) : (
-          <button type="button" onClick={() => setPanel("持仓")} className="text-sm text-[#3d6f8f]">
-            返回
+    <section className="mt-8 overflow-hidden rounded-3xl border border-black/[0.04] bg-white p-5 card-shadow-lg md:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="h-7 w-1 shrink-0 rounded-full bg-[#006747]" />
+          <h2 className="font-latin text-xl font-semibold tracking-wide text-[#006747]">
+            {panel === "持仓" ? "Holdings" : panel === "止盈" ? "历史止盈" : "历史止损"}
+          </h2>
+          {rows.length || exits.length ? (
+            <span className={`rounded-full px-3 py-0.5 text-sm font-bold tabular-nums ${pnlBadge}`}>
+              {pnl > 0 ? "+" : ""}
+              {pnl.toFixed(2)}%
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-1.5 rounded-full bg-[#f4f5f7] p-1">
+          <button
+            type="button"
+            onClick={() => setPanel("持仓")}
+            className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-all ${panel === "持仓" ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+          >
+            持仓 ({rows.length})
           </button>
-        )}
+          <button
+            type="button"
+            onClick={() => setPanel("止盈")}
+            className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-all ${panel === "止盈" ? "bg-[#e7f6ee] text-[#006747] shadow-sm" : "text-muted hover:text-[#006747]"}`}
+          >
+            止盈 ({wins.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPanel("止损")}
+            className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-all ${panel === "止损" ? "bg-[#fdecec] text-bad shadow-sm" : "text-muted hover:text-bad"}`}
+          >
+            止损 ({losses.length})
+          </button>
+        </div>
       </div>
+
       {panel === "持仓" ? (
         <>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {shown.map((level) => {
               const entry = Number(level.rightCost);
               const close = Number(level.lastClose);
               const ret = entry > 0 && Number.isFinite(close) ? ((close - entry) / entry) * 100 : 0;
-              const color = ret > 0 ? "text-[#00a650]" : ret < 0 ? "text-bad" : "text-muted";
-              const wash = ret > 0 ? "bg-[#e7f6ee]" : ret < 0 ? "bg-[#fdecec]" : "bg-white";
+              const retTone = ret > 0 ? "bg-[#00a650]/10 text-[#00a650]" : ret < 0 ? "bg-[#c41e16]/10 text-bad" : "bg-black/[0.05] text-muted";
+              const wash = ret > 0 ? "border-[#b7e0c2]/60 bg-gradient-to-br from-[#eefaf3] to-[#f7fcf9]" : ret < 0 ? "border-[#f5c2c2]/60 bg-gradient-to-br from-[#fef1f1] to-[#fff8f8]" : "border-black/[0.05] bg-[#f8f9fa]";
+              const leftBar = ret > 0 ? "bg-[#1d7a45]" : ret < 0 ? "bg-[#c41e16]" : "bg-[#8b9096]";
               const move = moveOf(level);
               const when = etDateLabel(level.closeAt);
               return (
-                <button key={level.id} type="button" onClick={() => onOpen(level)} className={`rounded-2xl px-3 py-3 text-left ${wash}`}>
-                  <span className="flex items-center gap-2">
-                    <TickerLogo ticker={level.ticker} />
-                    <span className="text-lg font-bold text-ink">{level.ticker}</span>
+                <button
+                  key={level.id}
+                  type="button"
+                  onClick={() => onOpen(level)}
+                  className={`group relative overflow-hidden rounded-2xl border py-3.5 pr-4 pl-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${wash}`}
+                >
+                  <span className={`absolute top-3 bottom-3 left-1.5 w-[3px] rounded-full ${leftBar}`} />
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <TickerLogo ticker={level.ticker} />
+                      <span className="text-lg font-bold tracking-tight text-ink">{level.ticker}</span>
+                    </span>
+                    <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold tabular-nums ${retTone}`}>
+                      {entry ? `${ret > 0 ? "+" : ""}${ret.toFixed(2)}%` : "—"}
+                    </span>
                   </span>
-                  <MiniSpark points={sparks[level.ticker.toUpperCase()]} up={move.up} />
-                  <span className="flex items-end justify-between gap-2 whitespace-nowrap text-xs text-muted">
+                  <div className="my-1">
+                    <MiniSpark points={sparks[level.ticker.toUpperCase()]} up={move.up} />
+                  </div>
+                  <span className="flex items-end justify-between gap-2 whitespace-nowrap border-t border-black/[0.04] pt-2 text-xs text-muted">
                     <span>
-                      Cost ${level.rightCost || "—"}
-                      <span className="mt-0.5 block">{when ? `ET ${when}` : ""}</span>
+                      成本 <strong className="font-semibold text-ink tabular-nums">${level.rightCost || "—"}</strong>
+                      {when ? <span className="mt-0.5 block text-[11px] text-faint">ET {when}</span> : null}
                     </span>
                     <span className="text-right">
-                      <span className={`block text-sm font-semibold tabular-nums ${move.up === false ? "text-bad" : move.up ? "text-[#00a650]" : "text-ink"}`}>
+                      <span className="block text-[11px] text-faint">现价</span>
+                      <span className={`text-base font-bold tabular-nums ${move.up === false ? "text-bad" : move.up ? "text-[#00a650]" : "text-ink"}`}>
                         ${Number.isFinite(close) ? money(close) : "—"}
                       </span>
-                      <span className={`text-lg font-bold ${color}`}>{entry ? `${ret > 0 ? "+" : ""}${ret.toFixed(2)}%` : "—"}</span>
                     </span>
                   </span>
                 </button>
               );
             })}
           </div>
-          {rows.length === 0 ? <p className="py-6 text-center text-sm text-muted">暂无持仓</p> : null}
+          {rows.length === 0 ? <p className="py-10 text-center text-sm text-muted">暂无持仓</p> : null}
           {rows.length > 6 ? (
-            <div className="mt-3 text-right">
-              <button type="button" onClick={onToggle} className="text-sm text-[#3d6f8f]">
-                {open ? "收起" : "查看全部"}
+            <div className="mt-4 text-right">
+              <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3.5 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
+                {open ? "收起" : `查看全部 (${rows.length}) →`}
               </button>
             </div>
           ) : null}
-          <div className="mt-4 flex gap-3">
-            <button type="button" onClick={() => setPanel("止盈")} className="rounded-full border border-black/10 px-4 py-1.5 text-sm text-[#006747]">
-              查看止盈
-            </button>
-            <button type="button" onClick={() => setPanel("止损")} className="rounded-full border border-black/10 px-4 py-1.5 text-sm text-bad">
-              查看止损
-            </button>
-          </div>
         </>
       ) : (
         <ExitList rows={panel === "止盈" ? wins : losses} onOpen={onOpen} />
@@ -786,9 +1086,9 @@ function Holdings({
 }
 
 function ExitList({ rows, onOpen }: { rows: BreakoutExit[]; onOpen: (level: Level) => void }) {
-  if (rows.length === 0) return <p className="py-6 text-center text-sm text-muted">暂无</p>;
+  if (rows.length === 0) return <p className="py-10 text-center text-sm text-muted">暂无记录</p>;
   return (
-    <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {rows.map((exit) => {
         const cost = Number(exit.cost);
         const price = Number(exit.exitPrice);
@@ -799,21 +1099,28 @@ function ExitList({ rows, onOpen }: { rows: BreakoutExit[]; onOpen: (level: Leve
             key={exit.id}
             type="button"
             onClick={() => onOpen({ ticker: exit.ticker } as Level)}
-            className={`relative overflow-hidden rounded-2xl px-3 py-3 text-left ${win ? "bg-[#e7f6ee]" : "bg-[#f5f5f7]"}`}
+            className={`relative overflow-hidden rounded-2xl border py-3.5 pr-4 pl-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
+              win
+                ? "border-[#b7e0c2]/60 bg-gradient-to-br from-[#eefaf3] to-[#f7fcf9]"
+                : "border-black/[0.05] bg-gradient-to-br from-[#f5f5f7] to-[#fafafa]"
+            }`}
           >
-            <span className="flex items-center gap-2">
-              <TickerLogo ticker={exit.ticker} />
-              <span className="text-lg font-bold text-ink">{exit.ticker}</span>
+            <span className={`absolute top-3 bottom-3 left-1.5 w-[3px] rounded-full ${win ? "bg-[#1d7a45]" : "bg-[#8b9096]"}`} />
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <TickerLogo ticker={exit.ticker} />
+                <span className="text-lg font-bold tracking-tight text-ink">{exit.ticker}</span>
+              </span>
+              <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold tabular-nums ${win ? "bg-[#00a650]/10 text-[#00a650]" : "bg-[#c41e16]/10 text-bad"}`}>
+                {ret > 0 ? "+" : ""}
+                {ret.toFixed(2)}%
+              </span>
             </span>
-            <span className="mt-2 block text-xs text-muted">
-              Cost ${exit.cost || "—"} · Exit ${exit.exitPrice || "—"}
+            <span className="mt-3 block text-xs text-muted tabular-nums">
+              Cost <strong className="font-semibold text-ink">${exit.cost || "—"}</strong> · Exit <strong className="font-semibold text-ink">${exit.exitPrice || "—"}</strong>
             </span>
-            <span className="mt-1 block text-xs text-faint">ET {etDateLabel(exit.exitedOn) || exit.exitedOn}</span>
-            <span className={`mt-1 block text-lg font-bold ${win ? "text-[#00a650]" : "text-bad"}`}>
-              {ret > 0 ? "+" : ""}
-              {ret.toFixed(2)}%
-            </span>
-            <span className={`absolute right-3 bottom-3 text-xl font-black tracking-widest ${win ? "text-[#00a650]/40" : "text-[#8b9096]/50"}`}>
+            <span className="mt-1 block text-[11px] text-faint">ET {etDateLabel(exit.exitedOn) || exit.exitedOn}</span>
+            <span className={`pointer-events-none absolute right-3 bottom-2 text-2xl font-black tracking-widest select-none ${win ? "text-[#00a650]/20" : "text-[#8b9096]/25"}`}>
               {win ? "WIN" : "LOSS"}
             </span>
           </button>
@@ -831,6 +1138,13 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
   const y26 = parseValueBand(level.value2026);
   const y27 = parseValueBand(level.value2027);
   const zone = currentZoneLabel(level.brief, level.lastClose);
+  const move = moveOf(level);
+  const closeNum = Number(level.lastClose);
+  const openNum = Number(level.lastOpen);
+  const pctMove =
+    Number.isFinite(closeNum) && Number.isFinite(openNum) && openNum > 0
+      ? ((closeNum - openNum) / openNum) * 100
+      : null;
   const [facts, setFacts] = useState<YahooFacts | null>(null);
   useEffect(() => {
     let alive = true;
@@ -844,25 +1158,74 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
     };
   }, [level.ticker]);
   return (
-    <section className="mx-auto max-w-6xl pt-8">
-      <button type="button" onClick={onBack} className="text-sm text-[#3d6f8f]">
-        ← 返回
+    <section className="mx-auto max-w-6xl pt-6">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 rounded-full border border-black/[0.06] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3d6f8f] shadow-xs transition-colors hover:bg-[#f6f8fb]"
+      >
+        ← 返回首页
       </button>
-      <div className="mt-4 flex items-center gap-3">
-        <TickerLogo ticker={level.ticker} />
-        <h1 className="text-3xl font-bold text-ink">{level.ticker}</h1>
-        <WatchMark ticker={level.ticker} />
-        <span className={`ml-auto text-2xl font-bold tabular-nums ${priceTone(level)}`}>{level.lastClose || "—"}</span>
-      </div>
-      {zone ? <p className="mt-2 text-sm text-muted">{zone}</p> : null}
+
+      <header className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-black/[0.06] bg-white px-5 py-4 card-shadow-lg sm:px-6">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <TickerLogo ticker={level.ticker} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{level.ticker}</h1>
+              <WatchMark ticker={level.ticker} />
+              {zone ? (
+                <span className="rounded-full border border-black/[0.06] bg-[#f4f6f9] px-2.5 py-0.5 text-xs font-semibold text-[#334155]">
+                  {zone}
+                </span>
+              ) : null}
+            </div>
+            {level.name && level.name !== level.ticker ? (
+              <p className="mt-0.5 truncate text-xs text-muted">{level.name}</p>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex items-baseline gap-2.5">
+          <span className={`text-3xl font-extrabold tabular-nums tracking-tight ${priceTone(level)}`}>
+            {level.lastClose ? `$${level.lastClose}` : "—"}
+          </span>
+          {pctMove != null ? (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                move.up ? "bg-[#e7f6ee] text-[#008f4c]" : move.up === false ? "bg-[#fdecec] text-bad" : "bg-black/[0.05] text-muted"
+              }`}
+            >
+              {move.up ? "▲" : move.up === false ? "▼" : ""} {pctMove > 0 ? "+" : ""}
+              {pctMove.toFixed(2)}%
+            </span>
+          ) : null}
+        </div>
+      </header>
+
       {level.comment ? (
-        <article className="mt-4 rounded-3xl bg-[#f4f3ef] p-6 card-shadow">
-          <p className="text-base font-semibold text-ink">快评</p>
-          <p className="mt-3 whitespace-pre-wrap text-base font-semibold leading-8 text-[#2c3136]">{level.comment}</p>
+        <article className="relative mt-4 overflow-hidden rounded-3xl border border-[#e7e2d7] bg-gradient-to-br from-[#faf8f3] to-[#f4f1ea] px-6 py-5 card-shadow">
+          <span className="absolute top-4 bottom-4 left-0 w-1 rounded-r-full bg-[#006747]" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-bold tracking-wide text-[#006747]">快评</p>
+            {level.commentAt ? (
+              <span className="rounded-full border border-black/[0.05] bg-white/80 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-faint">
+                最后修改 {usEasternStamp(level.commentAt)}
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-2.5 whitespace-pre-wrap text-[15px] font-semibold leading-7 text-[#2c3136]">{level.comment}</p>
         </article>
       ) : null}
-      <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]">
-        <div className="rounded-3xl bg-[#f5f5f7] p-5 card-shadow">
+
+      <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(19rem,1fr)]">
+        <div className="rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg sm:p-6">
+          <div className="mb-4 flex items-center justify-between border-b border-black/[0.05] pb-3">
+            <div className="flex items-center gap-2">
+              <span className="h-4 w-1 rounded-full bg-[#1e3a8a]" />
+              <h2 className="text-sm font-bold tracking-wide text-ink">关键点位与行情结构</h2>
+            </div>
+            <span className="text-[11px] text-faint">按最近两档展示</span>
+          </div>
           <ZoneChain
             support={parsed.support}
             resistance={parsed.resistance}
@@ -874,10 +1237,10 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
             resistanceAt={level.resistanceAt}
           />
         </div>
-        <div className="grid gap-3">
+        <div className="grid gap-4">
           <FactsCard facts={facts} />
-          <ValueCard year="2026价值交易区间" band={y26} close={level.lastClose} raw={level.value2026} />
-          <ValueCard year="2027价值交易区间" band={y27} close={level.lastClose} raw={level.value2027} />
+          <ValueCard year="2026 价值交易区间" band={y26} close={level.lastClose} raw={level.value2026} />
+          <ValueCard year="2027 价值交易区间" band={y27} close={level.lastClose} raw={level.value2027} />
         </div>
       </div>
       <ThreeCandleCard ticker={level.ticker} />
@@ -889,40 +1252,60 @@ function FactsCard({ facts }: { facts: YahooFacts | null }) {
   const pe = Number(facts?.pe);
   const hasPe = Number.isFinite(pe) && pe > 0;
   const pct = hasPe ? Math.min(100, (Math.min(pe, 50) / 50) * 100) : 0;
-  const tone = !hasPe ? "#1d1d1f" : pe < 15 ? "#1d7a45" : pe <= 30 ? "#8a7a55" : "#c41e16";
-  const label = !hasPe ? "" : pe < 15 ? "偏低" : pe <= 30 ? "中等" : "偏高";
+  const tone = !hasPe ? "#1d1d1f" : pe < 15 ? "#1d7a45" : pe <= 30 ? "#9a6b16" : "#c41e16";
+  const badgeTone = !hasPe
+    ? "bg-black/[0.05] text-muted"
+    : pe < 15
+      ? "bg-[#e7f6ee] text-[#1d7a45]"
+      : pe <= 30
+        ? "bg-[#fef3c7] text-[#92400e]"
+        : "bg-[#fdecec] text-[#c41e16]";
+  const label = !hasPe ? "" : pe < 15 ? "估值偏低" : pe <= 30 ? "估值中等" : "估值偏高";
+
   return (
-    <div className="rounded-3xl bg-[#f3f7fb] p-4 card-shadow">
-      <div className="flex items-baseline justify-between">
-        <p className="text-xs font-medium tracking-wide text-muted">市盈率</p>
+    <div className="relative overflow-hidden rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg">
+      <span className="absolute top-0 right-6 left-6 h-[3px] rounded-b-full" style={{ background: tone }} />
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold tracking-wide text-muted">市盈率 (P/E)</p>
         {label ? (
-          <span className="text-xs font-semibold" style={{ color: tone }}>
+          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeTone}`}>
             {label}
           </span>
         ) : null}
       </div>
-      <p className="mt-1 text-2xl font-bold tabular-nums" style={{ color: tone }}>
+      <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight leading-none" style={{ color: tone }}>
         {facts?.pe || "—"}
       </p>
-      <div className="relative mt-3 h-2">
-        <div className="absolute inset-x-0 top-0.5 h-1.5 rounded-full bg-[#e7e4de]" />
-        <div className="absolute top-0.5 left-0 h-1.5 rounded-full" style={{ width: `${pct}%`, background: tone }} />
+
+      <div className="relative mt-4 h-3">
+        <div className="absolute inset-x-0 top-1 flex h-1.5 overflow-hidden rounded-full">
+          <span className="h-full w-[30%] bg-[#bbf7d0]" />
+          <span className="h-full w-[30%] bg-[#fde68a]" />
+          <span className="h-full w-[40%] bg-[#fecaca]" />
+        </div>
         {hasPe ? (
           <span
-            className="absolute top-0 size-2.5 -translate-x-1/2 rounded-full border-2 border-white"
+            className="absolute top-0 size-3.5 -translate-x-1/2 rounded-full border-2 border-white shadow-sm"
             style={{ left: `${pct}%`, background: tone }}
           />
         ) : null}
       </div>
-      <div className="mt-1 flex justify-between text-[10px] text-faint">
+      <div className="mt-1 flex justify-between text-[10px] tabular-nums text-faint">
         <span>0</span>
         <span>15</span>
         <span>30</span>
         <span>50+</span>
       </div>
-      <div className="mt-2 flex gap-4 text-xs text-muted">
-        <span>最高 {facts?.dayHigh || "—"}</span>
-        <span>最低 {facts?.dayLow || "—"}</span>
+
+      <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-black/[0.05] pt-3.5">
+        <div className="rounded-xl bg-[#f7f9fc] px-3 py-2">
+          <p className="text-[11px] text-faint">日内最高</p>
+          <p className="mt-0.5 text-sm font-bold tabular-nums text-ink">{facts?.dayHigh || "—"}</p>
+        </div>
+        <div className="rounded-xl bg-[#f7f9fc] px-3 py-2">
+          <p className="text-[11px] text-faint">日内最低</p>
+          <p className="mt-0.5 text-sm font-bold tabular-nums text-ink">{facts?.dayLow || "—"}</p>
+        </div>
       </div>
     </div>
   );
@@ -941,8 +1324,8 @@ function ValueCard({
 }) {
   if (!band) {
     return (
-      <div className="rounded-3xl bg-[#f3f7fb] p-4 card-shadow">
-        <p className="text-lg font-bold text-ink">{year}</p>
+      <div className="rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg">
+        <p className="text-base font-bold text-ink">{year}</p>
         <p className="mt-2 text-sm text-muted">{raw.trim() ? raw : "暂无数据"}</p>
       </div>
     );
@@ -954,44 +1337,76 @@ function ValueCard({
   const hasPrice = Number.isFinite(price);
   const span = high - low || 1;
   const pct = hasPrice ? Math.min(108, Math.max(-8, ((price - low) / span) * 100)) : 50;
+  const clampPct = Math.min(100, Math.max(0, pct));
   const midPct = ((mid - low) / span) * 100;
   const vs = hasPrice && mid ? ((price - mid) / mid) * 100 : null;
   const outside = hasPrice && (price < low || price > high);
+  const vsTone =
+    vs == null
+      ? "bg-black/[0.05] text-muted"
+      : vs > 0
+        ? "bg-[#e7f6ee] text-[#008f4c]"
+        : vs < 0
+          ? "bg-[#fdecec] text-bad"
+          : "bg-black/[0.05] text-muted";
+
   return (
-    <div className="rounded-3xl bg-[#f3f7fb] p-4 card-shadow">
-      <div className="flex items-baseline justify-between">
-        <p className="text-lg font-bold text-ink">{year}</p>
-        <p className="text-xs text-muted">
-          {low}–{high}
-        </p>
+    <div className="rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-base font-bold tracking-tight text-ink">{year}</p>
+          <p className="mt-0.5 text-xs tabular-nums text-faint">
+            合理范围 {low} – {high}
+          </p>
+        </div>
+        {vs != null ? (
+          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ${vsTone}`}>
+            {vs > 0 ? "+" : ""}
+            {vs.toFixed(1)}% vs 中位
+          </span>
+        ) : null}
       </div>
-      <div className="relative mt-5 h-8">
-        <div className="absolute top-3 right-0 left-0 h-1.5 rounded-full bg-[#e7e4de]" />
-        <div className="absolute top-3 left-0 h-1.5 rounded-full bg-[#d7efe3]" style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
-        <span className="absolute top-2 h-3.5 w-px bg-[#8a7a55]" style={{ left: `${midPct}%` }} />
+
+      <div className="relative mt-5 h-7">
+        <div className="absolute top-2.5 right-0 left-0 h-2 overflow-hidden rounded-full bg-[#eef1f5]">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-[#bbf7d0] via-[#86efac] to-[#d1fae5]"
+            style={{ width: `${clampPct}%` }}
+          />
+        </div>
+        <span
+          className="absolute top-1 h-5 w-[2px] -translate-x-1/2 rounded-full bg-[#8a7a55]"
+          style={{ left: `${midPct}%` }}
+        />
         {hasPrice ? (
           <span
-            className="absolute top-1.5 size-4 -translate-x-1/2 rounded-full border-2 border-white shadow"
-            style={{ left: `${Math.min(100, Math.max(0, pct))}%`, background: outside ? "#c41e16" : "#1d1d1f" }}
+            className="absolute top-1 size-4.5 -translate-x-1/2 rounded-full border-[2.5px] border-white shadow-md"
+            style={{ left: `${clampPct}%`, background: outside ? "#c41e16" : "#1d1d1f" }}
           />
         ) : null}
       </div>
-      <div className="mt-1 flex justify-between text-[11px] text-faint">
-        <span>{low}</span>
-        <span>中位 {mid}</span>
-        <span>{high}</span>
+
+      <div className="mt-1 flex justify-between text-[11px] tabular-nums text-faint">
+        <span>低估 {low}</span>
+        <span className="font-semibold text-[#6b5d3e]">中位 {mid}</span>
+        <span>高估 {high}</span>
       </div>
+
       {hasPrice ? (
-        <p className="mt-2 text-sm text-ink">
-          现价 <span className="font-semibold tabular-nums">{price.toFixed(2)}</span>
-          {vs != null ? (
-            <span className={`ml-2 font-semibold ${vs > 0 ? "text-[#00a650]" : vs < 0 ? "text-bad" : "text-muted"}`}>
-              {vs > 0 ? "+" : ""}
-              {vs.toFixed(1)}% vs 中位
+        <div className="mt-3.5 flex items-center justify-between gap-2 rounded-xl bg-[#f7f9fc] px-3.5 py-2 text-xs">
+          <span className="text-muted">
+            当前现价 <strong className="ml-1 text-sm font-bold tabular-nums text-ink">${price.toFixed(2)}</strong>
+          </span>
+          {outside ? (
+            <span className="rounded-full bg-[#fdecec] px-2 py-0.5 text-[11px] font-semibold text-bad">
+              {price < low ? "低于区间" : "高于区间"}
             </span>
-          ) : null}
-          {outside ? <span className="ml-2 text-xs text-bad">{price < low ? "低于区间" : "高于区间"}</span> : null}
-        </p>
+          ) : (
+            <span className="text-[11px] font-medium tabular-nums text-muted">
+              区间分位 {Math.round(clampPct)}%
+            </span>
+          )}
+        </div>
       ) : null}
     </div>
   );

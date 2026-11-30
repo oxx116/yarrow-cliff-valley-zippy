@@ -4,6 +4,7 @@ import { loadBrief } from "@/lib/access";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { listNotes, type Note } from "@/lib/notes";
+import { cleanNoteTitle } from "@/components/source-link-button";
 
 export const Route = createFileRoute("/notes_/all")({ component: AllNotesPage });
 
@@ -42,19 +43,33 @@ function AllNotesPage() {
   if (!user) return <RedirectToSignIn />;
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-[#f8f7f4] to-[#efece6]">
-      <div className="mx-auto max-w-3xl px-5 py-10">
-        <Link to="/notes" className="text-sm text-[#6b7280]">
-          返回 Lei Notes
+    <main className="min-h-[calc(100vh-8rem)] bg-[#FAF9F5]">
+      <div className="mx-auto max-w-3xl px-5 py-10 md:py-14">
+        <Link
+          to="/notes"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6B665C] transition-colors hover:border-[#D97757]/55 hover:text-[#C6613F]"
+        >
+          ← 返回 Lei Notes
         </Link>
-        <h1 className="mt-4 text-3xl font-semibold text-ink">全部笔记</h1>
+        <h1 className="mt-5 font-display text-3xl font-medium text-[#141413] sm:text-4xl">全部笔记</h1>
         <div className="mt-6 space-y-3">
-          {[...notes].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).map((note) => (
-            <Link key={note.id} to="/notes/$id" params={{ id: String(note.id) }} className="block rounded-2xl bg-white p-4 shadow-sm">
-              <p className="font-medium text-ink">{note.title}</p>
-              <p className="mt-1 text-xs text-[#9ca3af]">{etDate(note.publishedAt)} · {note.views} 次阅读</p>
-            </Link>
-          ))}
+          {[...(notes ?? [])]
+            .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+            .map((note) => (
+              <Link
+                key={note.id}
+                to="/notes/$id"
+                params={{ id: String(note.id) }}
+                className="group block rounded-2xl border border-[#E6E1D6] bg-white p-4 transition-all hover:border-[#D97757]/55 hover:shadow-[0_8px_20px_rgba(20,20,19,0.05)]"
+              >
+                <p className="font-medium text-[#141413] transition-colors group-hover:text-[#C6613F]">
+                  {cleanNoteTitle(note.title)}
+                </p>
+                <p className="mt-1.5 text-xs tabular-nums text-[#8A8377]">
+                  {etDate(note.publishedAt)} · {note.views} 次阅读
+                </p>
+              </Link>
+            ))}
         </div>
       </div>
     </main>

@@ -446,141 +446,350 @@ function findDivergence(bars: YahooCandle[], rsi6: number[], rsi24: number[]) {
   return null;
 }
 
-function RsiGauge({ value }: { value: number }) {
-  const clamped = Math.min(100, Math.max(0, value));
-  const angle = -180 + (clamped / 100) * 180;
-  const rad = (angle * Math.PI) / 180;
-  const x = 60 + Math.cos(rad) * 42;
-  const y = 58 + Math.sin(rad) * 42;
-  const tone = clamped >= 80 ? "#c41e16" : clamped <= 20 ? "#1d7a45" : "#1d1d1f";
-  const label = clamped >= 80 ? "超买" : clamped <= 20 ? "超卖" : "正常";
+function RsiRangeBar({ v6, v24 }: { v6: number; v24: number | undefined }) {
+  const c6 = Math.min(100, Math.max(0, v6));
+  const c24 = v24 != null ? Math.min(100, Math.max(0, v24)) : null;
+  const tone = c6 >= 80 ? "#B83B2E" : c6 <= 20 ? "#2D6A4F" : "#C6613F";
+
   return (
-    <div className="w-28">
-      <svg viewBox="0 0 120 78" className="w-full">
-        <path d="M14 58 A46 46 0 0 1 106 58" fill="none" stroke="#ececef" strokeWidth="10" strokeLinecap="round" />
-        <path d="M14 58 A46 46 0 0 1 28 30" fill="none" stroke="#1d7a45" strokeWidth="10" strokeLinecap="round" />
-        <path d="M92 30 A46 46 0 0 1 106 58" fill="none" stroke="#c41e16" strokeWidth="10" strokeLinecap="round" />
-        <line x1="60" y1="58" x2={x} y2={y} stroke={tone} strokeWidth="2.4" strokeLinecap="round" />
-        <circle cx="60" cy="58" r="3" fill={tone} />
+    <div className="mt-3">
+      <div className="relative h-5">
+        <div className="absolute inset-x-0 top-1.5 flex h-2 overflow-hidden rounded-full bg-[#EFECE4]">
+          <span className="h-full w-[20%] bg-[#D4ECDF]" />
+          <span className="h-full w-[60%] bg-[#EFECE4]" />
+          <span className="h-full w-[20%] bg-[#F7D9D6]" />
+        </div>
+        <span className="absolute top-1 left-[20%] h-3 w-px bg-[#2D6A4F]/35" />
+        <span className="absolute top-1 left-[50%] h-3 w-px bg-[#B5AFA2]/70" />
+        <span className="absolute top-1 left-[80%] h-3 w-px bg-[#B83B2E]/35" />
+
+        {c24 != null ? (
+          <span
+            title={`RSI24: ${c24.toFixed(1)}`}
+            className="absolute top-0.5 size-4 -translate-x-1/2 rounded-full border-2 border-[#3D6F8F] bg-white shadow-xs transition-all"
+            style={{ left: `${c24}%` }}
+          />
+        ) : null}
+
+        <span
+          title={`RSI6: ${c6.toFixed(1)}`}
+          className="absolute top-0.5 size-4 -translate-x-1/2 rounded-full border-2 border-white shadow-sm transition-all"
+          style={{ left: `${c6}%`, background: tone }}
+        />
+      </div>
+      <div className="mt-0.5 flex justify-between text-[10px] tabular-nums text-[#9A9386]">
+        <span>0</span>
+        <span className="text-[#2D6A4F]">20 超卖</span>
+        <span>50</span>
+        <span className="text-[#B83B2E]">80 超买</span>
+        <span>100</span>
+      </div>
+    </div>
+  );
+}
+
+function RsiMiniOscillator({
+  bars,
+  r6,
+  r24,
+  idPrefix,
+}: {
+  bars: YahooCandle[];
+  r6: number[];
+  r24: number[];
+  idPrefix: string;
+}) {
+  const count = 32;
+  const start = Math.max(0, bars.length - count);
+  const s6 = r6.slice(start);
+  const s24 = r24.slice(start);
+  const sBars = bars.slice(start);
+  const validCount = s6.filter((v) => v != null).length;
+  if (validCount < 2) return null;
+
+  const width = 340;
+  const height = 104;
+  const padLeft = 6;
+  const padRight = 28;
+  const padTop = 8;
+  const padBottom = 16;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const x = (i: number) => padLeft + (i / Math.max(s6.length - 1, 1)) * plotW;
+  const y = (v: number) => padTop + ((100 - Math.min(100, Math.max(0, v))) / 100) * plotH;
+
+  const buildPath = (series: number[]) =>
+    series
+      .map((v, i) => (v == null ? "" : `${i === 0 || series[i - 1] == null ? "M" : "L"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`))
+      .filter(Boolean)
+      .join(" ");
+
+  const path6 = buildPath(s6);
+  const path24 = buildPath(s24);
+  const lastIdx = s6.length - 1;
+  const lastV6 = s6[lastIdx];
+  const firstIdx = s6.findIndex((v) => v != null);
+  const area6 =
+    firstIdx >= 0 && lastV6 != null
+      ? `${path6} L${x(lastIdx).toFixed(1)} ${(padTop + plotH).toFixed(1)} L${x(firstIdx).toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`
+      : "";
+
+  const latestColor = lastV6 != null ? (lastV6 >= 80 ? "#B83B2E" : lastV6 <= 20 ? "#2D6A4F" : "#C6613F") : "#C6613F";
+  const startDate = sBars[0] ? monthDay(dayOf(sBars[0].t)) : "";
+  const endDate = sBars[sBars.length - 1] ? monthDay(dayOf(sBars[sBars.length - 1].t)) : "";
+
+  return (
+    <div className="mt-3 rounded-xl border border-[#EFECE4] bg-[#FAF9F5] px-2.5 pt-2 pb-1.5">
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-[104px] w-full overflow-visible" aria-hidden="true">
+        <defs>
+          <linearGradient id={`${idPrefix}-rsi6-fill`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={latestColor} stopOpacity="0.16" />
+            <stop offset="100%" stopColor={latestColor} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {area6 ? <path d={area6} fill={`url(#${idPrefix}-rsi6-fill)`} /> : null}
+
+        {path24 ? (
+          <path d={path24} fill="none" stroke="#3D6F8F" strokeWidth="1.4" strokeOpacity="0.75" strokeLinejoin="round" strokeLinecap="round" />
+        ) : null}
+
+        {path6 ? (
+          <path d={path6} fill="none" stroke={latestColor} strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" />
+        ) : null}
+
+        {lastV6 != null ? (
+          <g>
+            <circle cx={x(lastIdx)} cy={y(lastV6)} r="4.5" fill={latestColor} fillOpacity="0.18" />
+            <circle cx={x(lastIdx)} cy={y(lastV6)} r="2.6" fill={latestColor} stroke="#FFFFFF" strokeWidth="1.2" />
+          </g>
+        ) : null}
+
+        <text x={padLeft} y={height - 2} fontSize="9" fill="#9A9386" className="tabular-nums">
+          {startDate ? `ET ${startDate}` : ""}
+        </text>
+        <text x={padLeft + plotW} y={height - 2} textAnchor="end" fontSize="9" fill="#9A9386" className="tabular-nums">
+          {endDate ? `ET ${endDate}` : ""}
+        </text>
       </svg>
-      <p className="text-center text-lg font-bold tabular-nums leading-none" style={{ color: tone }}>
-        {clamped.toFixed(1)}
-      </p>
-      <p className="mt-1 text-center text-[11px] text-muted">{label}</p>
     </div>
   );
 }
 
 function DivergenceChart({
+  title,
   bars,
-  rsi,
+  rsi6,
+  rsi24,
   hit,
 }: {
+  title: string;
   bars: YahooCandle[];
-  rsi: number[];
+  rsi6: number[];
+  rsi24: number[];
   hit: NonNullable<ReturnType<typeof findDivergence>>;
 }) {
-  const from = Math.max(0, hit.a - 2);
-  const to = Math.min(bars.length - 1, hit.b + 2);
+  const from = Math.max(0, hit.a - 5);
+  const to = Math.min(bars.length - 1, hit.b + 3);
   const slice = bars.slice(from, to + 1);
-  const rsiSlice = rsi.slice(from, to + 1);
-  const priceLow = Math.min(...slice.map((bar) => bar.l));
-  const priceHigh = Math.max(...slice.map((bar) => bar.h));
-  const rsiValues = rsiSlice.filter((v) => v != null);
-  const rsiLow = Math.min(...rsiValues);
-  const rsiHigh = Math.max(...rsiValues);
-  const width = 320;
-  const height = 96;
-  const x = (index: number) => 16 + ((index - from) / Math.max(to - from, 1)) * (width - 48);
-  const yPrice = (price: number) => 18 + ((priceHigh - price) / (priceHigh - priceLow || 1)) * (height - 34);
-  const yRsi = (value: number) => 18 + ((rsiHigh - value) / (rsiHigh - rsiLow || 1)) * (height - 34);
-  const pricePath = slice.map((bar, index) => `${index === 0 ? "M" : "L"}${x(from + index).toFixed(1)} ${yPrice(bar.c).toFixed(1)}`).join(" ");
-  const rsiPath = rsiSlice.map((value, index) => value == null ? "" : `${index === 0 || rsiSlice[index - 1] == null ? "M" : "L"}${x(from + index).toFixed(1)} ${yRsi(value).toFixed(1)}`).join(" ");
-  const priceA = bars[hit.a].c;
-  const priceB = bars[hit.b].c;
+  const s6 = rsi6.slice(from, to + 1);
+  const s24 = rsi24.slice(from, to + 1);
+
+  const priceLow = Math.min(...slice.map((b) => b.l));
+  const priceHigh = Math.max(...slice.map((b) => b.h));
+  const valid6 = s6.filter((v) => v != null);
+  const valid24 = s24.filter((v) => v != null);
+  const rsiMin = Math.min(...valid6, ...valid24) - 3;
+  const rsiMax = Math.max(...valid6, ...valid24) + 3;
+
+  const width = 480;
+  const h1 = 80;
+  const h2 = 80;
+  const padL = 8;
+  const padR = 8;
+  const gap = 8;
+  const totalH = h1 + gap + h2 + 16;
+
+  const x = (i: number) => padL + ((i - from) / Math.max(to - from, 1)) * (width - padL - padR);
+  const yPrice = (p: number) => 8 + ((priceHigh - p) / (priceHigh - priceLow || 1)) * (h1 - 16);
+  const yRsi = (v: number) => 8 + ((rsiMax - v) / (rsiMax - rsiMin || 1)) * (h2 - 16);
+
+  const pricePath = slice.map((b, i) => `${i === 0 ? "M" : "L"}${x(from + i).toFixed(1)} ${yPrice(b.c).toFixed(1)}`).join(" ");
+  const path6 = s6.map((v, i) => v == null ? "" : `${i === 0 || s6[i - 1] == null ? "M" : "L"}${x(from + i).toFixed(1)} ${yRsi(v).toFixed(1)}`).filter(Boolean).join(" ");
+  const path24 = s24.map((v, i) => v == null ? "" : `${i === 0 || s24[i - 1] == null ? "M" : "L"}${x(from + i).toFixed(1)} ${yRsi(v).toFixed(1)}`).filter(Boolean).join(" ");
+
+  const isTop = hit.kind === "顶背离";
+  const accent = isTop ? "#B83B2E" : "#2D6A4F";
   const dateA = monthDay(dayOf(bars[hit.a].t));
   const dateB = monthDay(dayOf(bars[hit.b].t));
-  const labelY = (y: number) => (y < 28 ? y + 14 : y - 10);
+  const priceA = bars[hit.a].c;
+  const priceB = bars[hit.b].c;
+
   return (
-    <div className="mt-3 grid gap-3">
-      <p className="text-xs font-semibold text-[#c41e16]">{hit.kind}</p>
-      <div>
-        <p className="text-[11px] text-muted">股价路径</p>
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-24 w-full">
-          <path d={pricePath} fill="none" stroke="#1d1d1f" strokeWidth="1.6" />
-          <line x1={x(hit.a)} y1={yPrice(priceA)} x2={x(hit.b)} y2={yPrice(priceB)} stroke="#c41e16" strokeWidth="1.6" strokeDasharray="4 3" />
-          <circle cx={x(hit.a)} cy={yPrice(priceA)} r="3.5" fill="#c41e16" />
-          <circle cx={x(hit.b)} cy={yPrice(priceB)} r="3.5" fill="#c41e16" />
-          <text x={x(hit.a)} y={labelY(yPrice(priceA))} textAnchor="middle" fontSize="10" fill="#6e6e73">
-            {dateA}
-          </text>
-          <text x={x(hit.b)} y={labelY(yPrice(priceB))} textAnchor="middle" fontSize="10" fill="#6e6e73">
-            {dateB}
-          </text>
-        </svg>
+    <div className="mt-3 rounded-2xl border border-[#E6E1D6] bg-white p-4">
+      <div className="flex items-center justify-between border-b border-[#EFECE4] pb-2">
+        <span className="text-sm font-semibold text-[#141413]">{title}</span>
+        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${isTop ? "bg-[#FBECEB] text-[#B83B2E]" : "bg-[#EAF4EE] text-[#2D6A4F]"}`}>{hit.kind}</span>
       </div>
-      <div>
-        <p className="text-[11px] text-muted">RSI6 路径</p>
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-24 w-full">
-          <path d={rsiPath} fill="none" stroke="#3d6f8f" strokeWidth="1.6" />
-          <line x1={x(hit.a)} y1={yRsi(hit.rsiA)} x2={x(hit.b)} y2={yRsi(hit.rsiB)} stroke="#c41e16" strokeWidth="1.6" strokeDasharray="4 3" />
-          <circle cx={x(hit.a)} cy={yRsi(hit.rsiA)} r="3.5" fill="#c41e16" />
-          <circle cx={x(hit.b)} cy={yRsi(hit.rsiB)} r="3.5" fill="#c41e16" />
-          <text x={x(hit.a)} y={labelY(yRsi(hit.rsiA))} textAnchor="middle" fontSize="10" fill="#6e6e73">
-            {dateA}
-          </text>
-          <text x={x(hit.b)} y={labelY(yRsi(hit.rsiB))} textAnchor="middle" fontSize="10" fill="#6e6e73">
-            {dateB}
-          </text>
-        </svg>
+      <div className="mt-2 flex items-center gap-4 text-xs tabular-nums text-[#6B665C]">
+        <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded bg-[#141413]" />股价</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded" style={{background: accent}} />RSI6</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded border-b border-dashed border-[#3D6F8F]" />RSI24</span>
+        <span>ET {dateA} → {dateB}</span>
       </div>
+      <svg viewBox={`0 0 ${width} ${totalH}`} className="mt-2 w-full">
+        <path d={pricePath} fill="none" stroke="#141413" strokeWidth="1.5" />
+        <circle cx={x(hit.a)} cy={yPrice(priceA)} r="4" fill={accent} />
+        <circle cx={x(hit.b)} cy={yPrice(priceB)} r="4" fill={accent} />
+        <line x1={x(hit.a)} y1={yPrice(priceA)} x2={x(hit.b)} y2={yPrice(priceB)} stroke="#B83B2E" strokeWidth="1.5" />
+        <text x={width / 2} y={h1 - 2} textAnchor="middle" className="fill-[#8A8377] text-[10px]">股价</text>
+        <g transform={`translate(0, ${h1 + gap})`}>
+          <path d={path24} fill="none" stroke="#3D6F8F" strokeWidth="1.2" strokeDasharray="4 2" />
+          <path d={path6} fill="none" stroke={accent} strokeWidth="1.8" />
+          <circle cx={x(hit.a)} cy={yRsi(hit.rsiA)} r="4" fill={accent} />
+          <circle cx={x(hit.b)} cy={yRsi(hit.rsiB)} r="4" fill={accent} />
+          <line x1={x(hit.a)} y1={yRsi(hit.rsiA)} x2={x(hit.b)} y2={yRsi(hit.rsiB)} stroke="#B83B2E" strokeWidth="1.5" />
+          <text x={width / 2} y={h2 - 2} textAnchor="middle" className="fill-[#8A8377] text-[10px]">RSI6 / RSI24</text>
+        </g>
+        <text x={x(hit.a)} y={totalH - 2} textAnchor="middle" className="fill-[#6B665C] text-[9px]">{dateA}</text>
+        <text x={x(hit.b)} y={totalH - 2} textAnchor="middle" className="fill-[#6B665C] text-[9px]">{dateB}</text>
+      </svg>
     </div>
   );
 }
 
-function RsiPane({ title, bars }: { title: string; bars: YahooCandle[] }) {
-  const closes = bars.map((bar) => bar.c);
-  const r6 = rsiSeries(closes, 6);
-  const r24 = rsiSeries(closes, 24);
+
+
+
+
+
+function RsiPane({
+  title,
+  bars,
+  r6,
+  r24,
+  hit,
+}: {
+  title: string;
+  bars: YahooCandle[];
+  r6: number[];
+  r24: number[];
+  hit: ReturnType<typeof findDivergence>;
+}) {
   const v6 = r6.at(-1);
   const v24 = r24.at(-1);
+  const spread = v6 != null && v24 != null ? v6 - v24 : null;
+  const status =
+    v6 == null
+      ? { label: "数据不足", tone: "bg-[#F2EFE8] text-[#8A8377]" }
+      : v6 >= 80
+        ? { label: "超买", tone: "bg-[#FBECEB] text-[#B83B2E]" }
+        : v6 <= 20
+          ? { label: "超卖", tone: "bg-[#EAF4EE] text-[#2D6A4F]" }
+          : { label: "正常", tone: "bg-[#F2EFE8] text-[#6B665C]" };
+
+  const numColor =
+    v6 == null ? "text-[#141413]" : v6 >= 80 ? "text-[#B83B2E]" : v6 <= 20 ? "text-[#2D6A4F]" : "text-[#141413]";
+
   return (
-    <div className="rounded-2xl border border-[#e4e0d6] bg-white px-3 py-3">
-      <p className="text-sm font-bold text-ink">{title}</p>
-      <div className="mt-2 flex items-center gap-3">
-        {v6 != null ? <RsiGauge value={v6} /> : null}
-        <div>
-          <p className="text-base font-bold tabular-nums text-ink">RSI6 {v6 != null ? v6.toFixed(1) : "—"}</p>
-          <p className="mt-1 text-sm tabular-nums text-muted">RSI24 {v24 != null ? v24.toFixed(1) : "—"}</p>
+    <div className="rounded-2xl border border-[#E6E1D6] bg-white p-4 shadow-[0_2px_10px_rgba(20,20,19,0.03)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <p className="text-sm font-semibold text-[#141413]">{title}</p>
+          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.tone}`}>
+            {status.label}
+          </span>
+        </div>
+        {hit ? (
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              hit.kind === "顶背离" ? "bg-[#FBECEB] text-[#B83B2E]" : "bg-[#EAF4EE] text-[#2D6A4F]"
+            }`}
+          >
+            发现{hit.kind}
+          </span>
+        ) : (
+          <span className="text-[11px] text-[#9A9386]">暂无背离</span>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-3">
+        <div className="flex items-baseline gap-2.5">
+          <span className={`text-3xl font-semibold tabular-nums tracking-tight leading-none ${numColor}`}>
+            {v6 != null ? v6.toFixed(1) : "—"}
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#6B665C]">
+            <span className="size-2 rounded-full bg-[#C6613F]" />
+            RSI6
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs tabular-nums">
+          <span className="inline-flex items-center gap-1.5 text-[#544F46]">
+            <span className="size-2 rounded-full border-[1.5px] border-[#3D6F8F] bg-white" />
+            RSI24 <strong className="font-semibold text-[#141413]">{v24 != null ? v24.toFixed(1) : "—"}</strong>
+          </span>
+          {spread != null ? (
+            <span
+              className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                spread > 0 ? "bg-[#EAF4EE] text-[#2D6A4F]" : spread < 0 ? "bg-[#FBECEB] text-[#B83B2E]" : "bg-[#F2EFE8] text-[#6B665C]"
+              }`}
+            >
+              {spread > 0 ? "+" : ""}
+              {spread.toFixed(1)}
+            </span>
+          ) : null}
         </div>
       </div>
+
+      {v6 != null ? <RsiRangeBar v6={v6} v24={v24} /> : null}
+
     </div>
   );
 }
 
 function RsiCard({ daily, weekly }: { daily: YahooCandle[]; weekly: YahooCandle[] }) {
-  const dailyHit = daily.length > 30 ? findDivergence(daily, rsiSeries(daily.map((bar) => bar.c), 6), rsiSeries(daily.map((bar) => bar.c), 24)) : null;
-  const weeklyHit = weekly.length > 30 ? findDivergence(weekly, rsiSeries(weekly.map((bar) => bar.c), 6), rsiSeries(weekly.map((bar) => bar.c), 24)) : null;
+  const dailyCloses = daily.map((bar) => bar.c);
+  const weeklyCloses = weekly.map((bar) => bar.c);
+  const dailyR6 = rsiSeries(dailyCloses, 6);
+  const dailyR24 = rsiSeries(dailyCloses, 24);
+  const weeklyR6 = rsiSeries(weeklyCloses, 6);
+  const weeklyR24 = rsiSeries(weeklyCloses, 24);
+  const dailyHit = daily.length > 30 ? findDivergence(daily, dailyR6, dailyR24) : null;
+  const weeklyHit = weekly.length > 30 ? findDivergence(weekly, weeklyR6, weeklyR24) : null;
+
   return (
-    <article className="mt-4 rounded-2xl border border-[#e4e0d6] bg-[#f7f4ee] px-4 py-4">
-      <h4 className="text-base font-bold text-ink">RSI 背离</h4>
-      <p className="mt-1 text-xs text-faint">RSI6 / RSI24。超买 ≥ 80，超卖 ≤ 20。只作观察。</p>
-      <div className="mt-3 grid items-start gap-3 md:grid-cols-2">
-        <RsiPane title="日线" bars={daily} />
-        <RsiPane title="周线" bars={weekly} />
-      </div>
-      {dailyHit ? (
-        <div className="mt-3 rounded-2xl border border-[#e4e0d6] bg-white px-3 py-3">
-          <p className="text-sm font-bold text-ink">日线背离</p>
-          <DivergenceChart bars={daily} rsi={rsiSeries(daily.map((bar) => bar.c), 6)} hit={dailyHit} />
+    <article className="mt-4 rounded-2xl border border-[#E6E1D6] bg-[#FAF9F5] px-4 py-4 sm:px-5 sm:py-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h4 className="text-base font-bold text-[#141413]">RSI 背离</h4>
+          <p className="mt-0.5 text-xs text-[#8A8377]">RSI6 / RSI24</p>
         </div>
+        <div className="flex items-center gap-3 text-[11px] text-[#7A7469]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-3 rounded-full bg-[#C6613F]" />
+            RSI6
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-3 rounded-full bg-[#3D6F8F]" />
+            RSI24
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-3.5 grid items-start gap-3.5 md:grid-cols-2">
+        <RsiPane title="日线" bars={daily} r6={dailyR6} r24={dailyR24} hit={dailyHit} />
+        <RsiPane title="周线" bars={weekly} r6={weeklyR6} r24={weeklyR24} hit={weeklyHit} />
+      </div>
+
+      {dailyHit ? (
+        <DivergenceChart title="日线" bars={daily} rsi6={dailyR6} rsi24={dailyR24} hit={dailyHit} />
       ) : null}
       {weeklyHit ? (
-        <div className="mt-3 rounded-2xl border border-[#e4e0d6] bg-white px-3 py-3">
-          <p className="text-sm font-bold text-ink">周线背离</p>
-          <DivergenceChart bars={weekly} rsi={rsiSeries(weekly.map((bar) => bar.c), 6)} hit={weeklyHit} />
-        </div>
+        <DivergenceChart title="周线" bars={weekly} rsi6={weeklyR6} rsi24={weeklyR24} hit={weeklyHit} />
       ) : null}
+
     </article>
   );
 }

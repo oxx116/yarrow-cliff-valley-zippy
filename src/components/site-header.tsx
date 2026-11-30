@@ -342,22 +342,9 @@ function AuthSlot({ stacked = false }: { stacked?: boolean }) {
 }
 
 export function SiteFooter() {
-  const admin = useAdminFlag();
   return (
-    <footer className="mx-auto flex max-w-xl items-center justify-between px-5 py-12 text-xs leading-5 text-faint">
-      <p>不是实时行情，也不构成投资建议。</p>
-      {admin ? (
-        <span className="flex gap-4">
-          <Link to="/manage" className="text-faint hover:text-ink">
-            更新位置
-          </Link>
-          <Link to="/users" className="text-faint hover:text-ink">
-            用户管理
-          </Link>
-        </span>
-      ) : (
-        <span />
-      )}
+    <footer className="mx-auto max-w-4xl px-5 py-10 text-center">
+      <p className="text-sm font-bold tracking-wide text-[#6B665C]">不是实时行情，也不构成投资建议。</p>
     </footer>
   );
 }
