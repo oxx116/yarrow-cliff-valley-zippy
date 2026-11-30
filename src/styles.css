@@ -53,14 +53,6 @@
   --color-bad-soft: #fdeceb;
 }
 
-.ticker-mark {
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.38),
-    inset 0 0 6px rgb(255 255 255 / 0.14),
-    0 0 0 0.5px rgb(255 255 255 / 0.16),
-    0 1px 2px rgb(0 0 0 / 0.04);
-}
-
 @utility card-shadow {
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.04);
 }
@@ -229,20 +221,15 @@
 }
 
 @keyframes logo-marquee {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-50%);
-  }
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
 }
 
 .logo-marquee-track {
-  animation: logo-marquee 110s linear infinite;
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .logo-marquee-track,
   .login-bar {
     animation: none;
     opacity: 1;
@@ -278,3 +265,15 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.note-md h1 { font-size: 1.6rem; font-weight: 700; margin: 1.2em 0 0.4em; }
+.note-md h2 { font-size: 1.3rem; font-weight: 700; margin: 1.1em 0 0.4em; }
+.note-md h3 { font-size: 1.1rem; font-weight: 700; margin: 1em 0 0.3em; }
+.note-md p { margin: 0.7em 0; }
+.note-md ul, .note-md ol { margin: 0.6em 0; padding-left: 1.4em; }
+.note-md li { margin: 0.25em 0; }
+.note-md a { color: #3d6f8f; text-decoration: underline; }
+.note-md img { max-width: 100%; border-radius: 12px; margin: 0.8em 0; }
+.note-md code { background: #f3f4f6; padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+.note-md pre { background: #f3f4f6; padding: 0.8em 1em; border-radius: 10px; overflow-x: auto; }
+.note-md blockquote { border-left: 3px solid #d1d5db; margin: 0.8em 0; padding-left: 0.8em; color: #6b7280; }

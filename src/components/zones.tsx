@@ -82,16 +82,16 @@ export function ZoneChain({
           <p className="text-sm font-bold text-[#0a3d7a]">
             {current ? `该价格处于${current.role}区` : "行情"}
           </p>
-          <div className="mt-5 flex items-end justify-between gap-4">
+          <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-[11px] font-medium tracking-wide text-muted">开盘</p>
               <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-ink">{formatQuote(open)}</p>
               {openDate ? <p className="mt-1 text-[11px] text-faint">ET {openDate}</p> : null}
             </div>
-            <div>
-              <p className="text-left text-sm font-semibold text-[#0a3d7a]">收盘</p>
-              <div className="mt-1 flex items-end justify-end gap-2">
-                <p className={`text-4xl font-semibold tabular-nums tracking-tight leading-none ${tone}`}>
+            <div className="sm:text-right">
+              <p className="text-left text-sm font-semibold text-[#0a3d7a] sm:text-right">收盘</p>
+              <div className="mt-1 flex flex-wrap items-end gap-2 sm:justify-end">
+                <p className={`text-3xl font-semibold tabular-nums tracking-tight leading-none sm:text-4xl ${tone}`}>
                   {formatQuote(close)}
                 </p>
                 {move ? (
@@ -105,14 +105,14 @@ export function ZoneChain({
                   </span>
                 ) : null}
               </div>
-              {closeDate ? <p className="mt-1 text-right text-[11px] text-faint">ET {closeDate}</p> : null}
+              {closeDate ? <p className="mt-1 text-[11px] text-faint sm:text-right">ET {closeDate}</p> : null}
             </div>
           </div>
           {notice ? <p className="mt-4 text-sm font-medium leading-6 text-bad">{notice}</p> : null}
         </div>
         {current ? (
-          <div className="flex items-center justify-end gap-3 border-t border-line px-5 py-3">
-            <span className="w-28 text-right text-base font-medium tabular-nums tracking-tight text-ink">
+          <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
+            <span className="text-lg font-bold tabular-nums tracking-tight text-ink">
               {current.low}–{current.high}
             </span>
             <StrengthSeal strength={current.strength} />
@@ -144,8 +144,8 @@ function ZoneBlock({ title, zones, editedAt }: { title: Side; zones: PlacedZone[
             <span
               className={
                 zone.current
-                  ? "w-28 shrink-0 text-base font-semibold tabular-nums tracking-tight"
-                  : "w-28 shrink-0 text-base font-medium tabular-nums tracking-tight text-muted"
+                  ? "w-32 shrink-0 text-lg font-bold tabular-nums tracking-tight"
+                  : "w-32 shrink-0 text-lg font-bold tabular-nums tracking-tight text-ink"
               }
             >
               {zone.low}–{zone.high}

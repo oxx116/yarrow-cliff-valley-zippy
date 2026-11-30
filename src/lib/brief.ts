@@ -149,6 +149,21 @@ export function parseValueBand(text: string) {
   return { low, high };
 }
 
+export function currentZoneLabel(text: string, close: string) {
+  const price = Number(close);
+  if (!close.trim() || !Number.isFinite(price)) return "";
+  const parsed = parseBrief(text);
+  const hits = [
+    ...parsed.support.map((zone) => ({ zone, role: "支撑" as const })),
+    ...parsed.resistance.map((zone) => ({ zone, role: "压力" as const })),
+  ].filter(({ zone }) => price >= Number(zone.low) && price <= Number(zone.high));
+  if (hits.length === 0) return "";
+  hits.sort((a, b) => Number(a.zone.high) - Number(a.zone.low) - (Number(b.zone.high) - Number(b.zone.low)));
+  const { zone, role } = hits[0];
+  const strength = zone.strength ? `（${zone.strength}）` : "";
+  return `${role}${zone.low}–${zone.high}${strength}`;
+}
+
 export function layoutChain(support: Zone[], resistance: Zone[], close: string) {
   const price = Number(close);
   const tagged = [...resistance.map((zone) => ({ zone })), ...support.map((zone) => ({ zone }))];

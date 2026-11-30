@@ -155,6 +155,32 @@ function invertedBreak(later: YahooCandle[], above: number | null, below: number
   return undefined;
 }
 
+export function reviewPatterns(bars: YahooCandle[]): PatternMark[] {
+  const seeds = scanPatterns(bars);
+  const marks: PatternMark[] = [];
+  seeds.forEach((seed, index) => {
+    const misplaced = /抱线|孕线/.test(seed.name) && Boolean(seed.placeNote);
+    if (misplaced && Date.now() - seed.signalMs > 96 * 60 * 60 * 1000) return;
+    const later = dataBars(bars, seed.signalMs);
+    const how = String(seed.breakHow);
+    const hit = how === "invert" ? invertedBreak(later, seed.breakAbove, seed.breakBelow) : later.find((bar) => breaks(bar, how, seed.breakAbove, seed.breakBelow));
+    marks.push({
+      id: seed.signalMs + index,
+      name: seed.name,
+      kind: seed.kind,
+      signalOn: etDay(seed.signalMs),
+      score: seed.score,
+      grade: seed.grade,
+      explain: seed.explain,
+      placeNote: seed.placeNote,
+      status: hit ? "broken" : "live",
+      brokenOn: hit ? etDay(hit.t) : "",
+      updatedAt: new Date((hit ?? { t: seed.signalMs }).t).toISOString(),
+    });
+  });
+  return marks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.id - left.id);
+}
+
 async function persistMarks(sql: Sql, ticker: string, bars: YahooCandle[]): Promise<PatternMark[]> {
     await sql`
       create table if not exists pattern_marks (

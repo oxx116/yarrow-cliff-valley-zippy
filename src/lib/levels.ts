@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { listedBoard, parseBrief, rightBreakZone, watchState, type WatchState } from "@/lib/brief";
-import { closeIsCurrent, officialCloseDue, refreshCandleCache, yahooQuote } from "@/lib/yahoo";
+import { closeIsCurrent, openIsCurrent, openPullDue, openVerifyDue, closePullDue, closeVerifyDue, lastOpenInstant, lastCloseInstant, refreshCandleCache, yahooQuote } from "@/lib/yahoo";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { requireActive } from "@/lib/access";
 
@@ -243,6 +243,7 @@ async function archiveExit(
   name: string,
   exitPrice: string,
   exitedOn: string,
+  forcedKind?: "止盈" | "止损",
 ) {
   if (row.phase !== "in") return;
   const cost = Number(row.cost);
@@ -258,7 +259,7 @@ async function archiveExit(
       ${exitPrice},
       ${row.entered_on},
       ${exitedOn},
-      ${exit > cost ? "止盈" : "止损"}
+      ${forcedKind ?? (exit > cost ? "止盈" : "止损")}
     )
   `;
 }
@@ -332,10 +333,10 @@ async function syncBreakoutBook(sql: Sql, levels: Level[]) {
       ((Number.isFinite(close) && close < floor) || (Number.isFinite(openPrice) && openPrice < floor));
     const lost = !zone || pierced || raw === "破位走空" || raw === "破位走弱";
     const exit = row ? bookExit(row, openPrice, close) : null;
-    if (exit || (lost && !row?.managed)) {
+    if (pierced || exit || (lost && !row?.managed)) {
       if (row?.phase === "in") {
-        const price = leavingQuote(row, openPrice, close, level.lastOpen, level.lastClose);
-        await archiveExit(sql, row, level.name, price, sessionDay(level.closeAt));
+        const price = pierced && level.lastClose.trim() ? level.lastClose : leavingQuote(row, openPrice, close, level.lastOpen, level.lastClose);
+        await archiveExit(sql, row, level.name, price, sessionDay(level.closeAt), pierced ? "止损" : undefined);
         await logBoardMove(sql, ticker, level.name, "移出", RETURN_BOARD);
       }
       if (row) await sql`delete from breakout_book where ticker = ${ticker}`;
@@ -385,7 +386,10 @@ async function syncBreakoutBook(sql: Sql, levels: Level[]) {
 async function syncWatchMoves(sql: Sql, levels: Level[]): Promise<WatchMove[]> {
   await ensureWatchMoves(sql);
   await backfillBoardEntered(sql);
-  await sql`delete from watch_moves where moved_at < now() - interval '72 hours'`;
+  await sql`
+    delete from watch_moves
+    where moved_at < now() - interval '15 days'
+  `;
   const seenRows = await sql<{ ticker: string; board: string }>`select ticker, board from watch_seen`;
   const seen = new Map(
     seenRows.map((row) => [row.ticker === "__epoch__" ? row.ticker : row.ticker.toUpperCase(), row.board]),
@@ -480,40 +484,72 @@ async function syncWatchMoves(sql: Sql, levels: Level[]): Promise<WatchMove[]> {
   }));
 }
 
-async function refreshCloses(sql: Sql, force = false) {
-  if (!force) {
-    const epochRows = await sql<{ value: string }>`select value from app_meta where key = 'quote_epoch'`;
-    force = epochRows[0]?.value !== "2026-11-10-split";
-  }
+async function refreshOpens(sql: Sql, force = false) {
   const rows = await sql<{
     id: number;
     ticker: string;
-    name: string;
-    last_close: string;
-    close_at: string | null;
-    open_at: string | null;
     last_open: string | null;
+    open_at: string | null;
   }>`
-    select id, ticker, name, last_close, last_open,
-           to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as close_at,
+    select id, ticker, last_open,
            to_char(open_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as open_at
     from levels
   `;
+  const due = openPullDue() || openVerifyDue();
+  const stale = rows.some((row) => !openIsCurrent(row.open_at));
+  if (!due && !force && !stale) return 0;
   let pulled = 0;
   for (const row of rows) {
     try {
-      if (!force && row.close_at && !officialCloseDue()) continue;
-      if (!force && closeIsCurrent(row.close_at) && row.last_open && row.open_at) continue;
+      if (!force && openIsCurrent(row.open_at)) continue;
       const quote = await yahooQuote(row.ticker);
-      if (!quote) continue;
-      const fetchedAt = new Date().toISOString();
-      const openAt = !row.last_open || row.last_open !== quote.open ? fetchedAt : row.open_at;
+      if (row.id) await new Promise((resolve) => setTimeout(resolve, 250));
+      if (!quote?.open || !quote.openAt) continue;
+      const expected = lastOpenInstant();
+      const got = new Date(quote.openAt);
+      if (Math.abs(got.getTime() - expected.getTime()) > 36 * 60 * 60 * 1000) continue;
+      await sql`
+        update levels
+        set last_open = ${quote.open},
+            open_at = ${expected.toISOString()},
+            name = case when ${quote.name} <> '' then ${quote.name} else name end
+        where id = ${row.id}
+      `;
+      pulled += 1;
+    } catch {
+      /* one quote failing should not stop the rest */
+    }
+  }
+  return pulled;
+}
+
+async function refreshCloses(sql: Sql, force = false) {
+  const rows = await sql<{
+    id: number;
+    ticker: string;
+    close_at: string | null;
+  }>`
+    select id, ticker,
+           to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as close_at
+    from levels
+  `;
+  const due = closePullDue() || closeVerifyDue();
+  const stale = rows.some((row) => !closeIsCurrent(row.close_at));
+  if (!due && !force && !stale) return 0;
+  let pulled = 0;
+  for (const row of rows) {
+    try {
+      if (!force && closeIsCurrent(row.close_at)) continue;
+      const quote = await yahooQuote(row.ticker);
+      if (row.id) await new Promise((resolve) => setTimeout(resolve, 250));
+      if (!quote?.price || !quote.at) continue;
+      const expected = lastCloseInstant();
+      const got = new Date(quote.at);
+      if (Math.abs(got.getTime() - expected.getTime()) > 36 * 60 * 60 * 1000) continue;
       await sql`
         update levels
         set last_close = ${quote.price},
-            last_open = ${quote.open},
-            close_at = ${fetchedAt},
-            open_at = ${openAt ?? fetchedAt},
+            close_at = ${expected.toISOString()},
             name = case when ${quote.name} <> '' then ${quote.name} else name end
         where id = ${row.id}
       `;
@@ -523,38 +559,185 @@ async function refreshCloses(sql: Sql, force = false) {
       /* one quote failing should not hide the admin form */
     }
   }
-  if (pulled > 0 || rows.length === 0) {
-    await sql`
-      insert into app_meta (key, value)
-      values ('quote_epoch', '2026-11-10-split')
-      on conflict (key) do update set value = '2026-11-10-split'
-    `;
-  }
   return pulled;
 }
 
 let quoteRefresh: Promise<unknown> | null = null;
+let lastOpenPull = 0;
+let lastOpenVerify = 0;
+let lastClosePull = 0;
+let lastCloseVerify = 0;
+
+async function runDueQuotes(sql: Sql) {
+  await ensureLevelColumns(sql);
+  const now = Date.now();
+  let opens = 0;
+  let closes = 0;
+  if (openPullDue() && now - lastOpenPull >= 60_000) {
+    opens = await refreshOpens(sql, true);
+    lastOpenPull = now;
+    console.log("[quote-clock] open pull", opens);
+  } else if (openVerifyDue() && now - lastOpenVerify >= 60_000) {
+    opens = await refreshOpens(sql, true);
+    lastOpenVerify = now;
+    console.log("[quote-clock] open verify", opens);
+  } else {
+    opens = await refreshOpens(sql);
+  }
+  if (closePullDue() && now - lastClosePull >= 60_000) {
+    closes = await refreshCloses(sql, true);
+    lastClosePull = now;
+    console.log("[quote-clock] close pull", closes);
+  } else if (closeVerifyDue() && now - lastCloseVerify >= 60_000) {
+    closes = await refreshCloses(sql, true);
+    lastCloseVerify = now;
+    console.log("[quote-clock] close verify", closes);
+  } else {
+    closes = await refreshCloses(sql);
+  }
+  if (opens > 0 || closes > 0) {
+    const rows = await sql<LevelRow>`
+      select id, name, ticker, brief, last_close, right_side, breakout_close,
+             value_2026, value_2027, comment,
+             to_char(comment_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as comment_at,
+             to_char(support_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as support_at,
+             to_char(resistance_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as resistance_at,
+             to_char(updated_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as updated_on,
+             to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at,
+             to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as close_at,
+             to_char(open_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as open_at,
+             last_open
+      from levels
+      order by id desc
+    `;
+    const levels = rows.map((row) => toLevel(row));
+    await syncBreakoutBook(sql, levels);
+    await syncWatchMoves(sql, levels);
+  }
+  if (closes > 0) {
+    const { refreshTechIfDue } = await import("@/lib/patterns");
+    await refreshTechIfDue(sql);
+  }
+  return { opens, closes };
+}
+
+export async function runCronQuotes() {
+  const { getSql } = await import("@/lib/db");
+  const sql = await getSql();
+  await runDueQuotes(sql);
+}
 
 function kickQuoteRefresh(sql: Sql) {
   if (quoteRefresh) return;
-  quoteRefresh = refreshCloses(sql)
-    .then(async () => {
-      const { refreshTechIfDue } = await import("@/lib/patterns");
-      await refreshTechIfDue(sql);
-    })
+  quoteRefresh = runDueQuotes(sql)
     .catch(() => undefined)
     .finally(() => {
       quoteRefresh = null;
     });
 }
 
-export const refreshQuotes = createServerFn({ method: "POST" })
+function startQuoteClock() {
+  const flag = globalThis as { __metricQuoteClock?: boolean };
+  if (flag.__metricQuoteClock) return;
+  flag.__metricQuoteClock = true;
+  console.log("[quote-clock] started");
+  const tick = () => {
+    if (quoteRefresh) return;
+    void import("@/lib/db")
+      .then(({ getSql }) => getSql())
+      .then((sql) => {
+        if (quoteRefresh) return;
+        quoteRefresh = runDueQuotes(sql)
+          .then((result) => {
+            if (result && (result.opens > 0 || result.closes > 0)) {
+              console.log(`[quote-clock] updated opens=${result.opens} closes=${result.closes}`);
+            }
+          })
+          .catch((err) => console.error("[quote-clock] error", err))
+          .finally(() => {
+            quoteRefresh = null;
+          });
+      })
+      .catch((err) => console.error("[quote-clock] db error", err));
+  };
+  setInterval(tick, 60_000);
+  tick();
+}
+
+if (typeof window === "undefined") startQuoteClock();
+
+export const refreshOpensOnly = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const sql = await requireAdmin(context.userId);
     await ensureLevelColumns(sql);
-    const count = await refreshCloses(sql, true);
-    return { count };
+    if (quoteRefresh) return { opens: 0, busy: true };
+    quoteRefresh = refreshOpens(sql, true)
+      .then(async (opens) => {
+        if (opens > 0) {
+          const rows = await sql<LevelRow>`
+            select id, name, ticker, brief, last_close, right_side, breakout_close,
+                   value_2026, value_2027, comment,
+                   to_char(comment_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as comment_at,
+                   to_char(support_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as support_at,
+                   to_char(resistance_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as resistance_at,
+                   to_char(updated_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as updated_on,
+                   to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at,
+                   to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as close_at,
+                   to_char(open_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as open_at,
+                   last_open
+            from levels
+            order by id desc
+          `;
+          const levels = rows.map((row) => toLevel(row));
+          await syncBreakoutBook(sql, levels);
+          await syncWatchMoves(sql, levels);
+        }
+        return opens;
+      })
+      .catch(() => 0)
+      .finally(() => {
+        quoteRefresh = null;
+      });
+    return { opens: 0, started: true };
+  });
+
+export const refreshClosesOnly = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await requireAdmin(context.userId);
+    await ensureLevelColumns(sql);
+    if (quoteRefresh) return { closes: 0, busy: true };
+    quoteRefresh = refreshCloses(sql, true)
+      .then(async (closes) => {
+        if (closes > 0) {
+          const rows = await sql<LevelRow>`
+            select id, name, ticker, brief, last_close, right_side, breakout_close,
+                   value_2026, value_2027, comment,
+                   to_char(comment_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as comment_at,
+                   to_char(support_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as support_at,
+                   to_char(resistance_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as resistance_at,
+                   to_char(updated_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as updated_on,
+                   to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at,
+                   to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as close_at,
+                   to_char(open_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as open_at,
+                   last_open
+            from levels
+            order by id desc
+          `;
+          const levels = rows.map((row) => toLevel(row));
+          await syncBreakoutBook(sql, levels);
+          await syncWatchMoves(sql, levels);
+          const { refreshTechIfDue } = await import("@/lib/patterns");
+          await refreshTechIfDue(sql);
+        }
+        return closes;
+      })
+      .catch(() => 0)
+      .finally(() => {
+        quoteRefresh = null;
+      });
+    return { closes: 0, started: true };
   });
 
 export type BreakoutExit = {
@@ -820,7 +1003,7 @@ export const listLevels = createServerFn({ method: "GET" })
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
     await ensureLevelColumns(sql);
-    await refreshCloses(sql);
+    await runDueQuotes(sql);
     const rows = await sql<LevelRow>`
       select id, name, ticker, brief, last_close, right_side, breakout_close,
              value_2026, value_2027, comment,
@@ -848,7 +1031,7 @@ export const listHome = createServerFn({ method: "GET" })
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
     await ensureLevelColumns(sql);
-    void kickQuoteRefresh(sql);
+    kickQuoteRefresh(sql);
     const rows = await sql<LevelRow>`
       select id, name, ticker, brief, last_close, right_side, breakout_close,
              value_2026, value_2027, comment,
@@ -1012,6 +1195,10 @@ export const saveLevel = createServerFn({ method: "POST" })
         )
         returning id
       `;
+      if (data.comment) await logBoardMove(sql, data.ticker, name, "加入", "快评");
+      if (parsedSide(data.brief, "support") || parsedSide(data.brief, "resistance")) {
+        await logBoardMove(sql, data.ticker, name, "加入", "点位");
+      }
       return { id: Number(rows[0]?.id) };
     }
     const current = await sql<{
@@ -1025,11 +1212,12 @@ export const saveLevel = createServerFn({ method: "POST" })
     `;
     const previous = current[0];
     const now = new Date();
-    const commentAt = (previous?.comment ?? "") !== data.comment ? now : (previous?.comment_at ?? null);
-    const supportAt = sideChanged(previous?.brief ?? "", data.brief, "support") ? now : (previous?.support_at ?? null);
-    const resistanceAt = sideChanged(previous?.brief ?? "", data.brief, "resistance")
-      ? now
-      : (previous?.resistance_at ?? null);
+    const commentChanged = (previous?.comment ?? "") !== data.comment;
+    const commentAt = commentChanged ? now : (previous?.comment_at ?? null);
+    const supportChanged = sideChanged(previous?.brief ?? "", data.brief, "support");
+    const resistanceChanged = sideChanged(previous?.brief ?? "", data.brief, "resistance");
+    const supportAt = supportChanged ? now : (previous?.support_at ?? null);
+    const resistanceAt = resistanceChanged ? now : (previous?.resistance_at ?? null);
     const updated = await sql<{ id: number }>`
       update levels
       set name = ${name},
@@ -1049,6 +1237,12 @@ export const saveLevel = createServerFn({ method: "POST" })
       returning id
     `;
     if (updated.length === 0) throw new Error("这条位置已经不在了");
+    if (commentChanged) {
+      await logBoardMove(sql, data.ticker, name, data.comment ? "加入" : "移出", "快评");
+    }
+    if (supportChanged || resistanceChanged) {
+      await logBoardMove(sql, data.ticker, name, "加入", "点位");
+    }
     return { id: data.id };
   });
 

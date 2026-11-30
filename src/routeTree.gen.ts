@@ -12,9 +12,20 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ManageRouteImport } from './routes/manage'
+import { Route as NotesRouteImport } from './routes/notes'
+import { Route as OpportunityRouteImport } from './routes/opportunity'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as WatchRouteImport } from './routes/watch'
+import { Route as ManageExitsRouteImport } from './routes/manage_.exits'
+import { Route as ManageNotesRouteImport } from './routes/manage_.notes'
+import { Route as ManageReturnsRouteImport } from './routes/manage_.returns'
+import { Route as NotesIdRouteImport } from './routes/notes_.$id'
+import { Route as NotesAllRouteImport } from './routes/notes_.all'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiCronQuotesRouteImport } from './routes/api/cron/quotes'
+import { Route as ApiNotesImageRouteImport } from './routes/api/notes/image'
+import { Route as NotesPostsIdRouteImport } from './routes/notes_.posts.$id'
+import { Route as ApiNotesImageIdRouteImport } from './routes/api/notes/image_.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -31,6 +42,16 @@ const ManageRoute = ManageRouteImport.update({
   path: '/manage',
   getParentRoute: () => rootRouteImport,
 } as any)
+const NotesRoute = NotesRouteImport.update({
+  id: '/notes',
+  path: '/notes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OpportunityRoute = OpportunityRouteImport.update({
+  id: '/opportunity',
+  path: '/opportunity',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const UsersRoute = UsersRouteImport.update({
   id: '/users',
   path: '/users',
@@ -41,9 +62,54 @@ const WatchRoute = WatchRouteImport.update({
   path: '/watch',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ManageExitsRoute = ManageExitsRouteImport.update({
+  id: '/manage_/exits',
+  path: '/manage/exits',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ManageNotesRoute = ManageNotesRouteImport.update({
+  id: '/manage_/notes',
+  path: '/manage/notes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ManageReturnsRoute = ManageReturnsRouteImport.update({
+  id: '/manage_/returns',
+  path: '/manage/returns',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotesIdRoute = NotesIdRouteImport.update({
+  id: '/notes_/$id',
+  path: '/notes/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotesAllRoute = NotesAllRouteImport.update({
+  id: '/notes_/all',
+  path: '/notes/all',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCronQuotesRoute = ApiCronQuotesRouteImport.update({
+  id: '/api/cron/quotes',
+  path: '/api/cron/quotes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiNotesImageRoute = ApiNotesImageRouteImport.update({
+  id: '/api/notes/image',
+  path: '/api/notes/image',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotesPostsIdRoute = NotesPostsIdRouteImport.update({
+  id: '/notes_/posts/$id',
+  path: '/notes/posts/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiNotesImageIdRoute = ApiNotesImageIdRouteImport.update({
+  id: '/api/notes/image_/$id',
+  path: '/api/notes/image/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -51,49 +117,138 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/manage': typeof ManageRoute
+  '/notes': typeof NotesRoute
+  '/opportunity': typeof OpportunityRoute
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
+  '/manage/exits': typeof ManageExitsRoute
+  '/manage/notes': typeof ManageNotesRoute
+  '/manage/returns': typeof ManageReturnsRoute
+  '/notes/$id': typeof NotesIdRoute
+  '/notes/all': typeof NotesAllRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/quotes': typeof ApiCronQuotesRoute
+  '/api/notes/image': typeof ApiNotesImageRoute
+  '/notes/posts/$id': typeof NotesPostsIdRoute
+  '/api/notes/image/$id': typeof ApiNotesImageIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/manage': typeof ManageRoute
+  '/notes': typeof NotesRoute
+  '/opportunity': typeof OpportunityRoute
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
+  '/manage/exits': typeof ManageExitsRoute
+  '/manage/notes': typeof ManageNotesRoute
+  '/manage/returns': typeof ManageReturnsRoute
+  '/notes/$id': typeof NotesIdRoute
+  '/notes/all': typeof NotesAllRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/quotes': typeof ApiCronQuotesRoute
+  '/api/notes/image': typeof ApiNotesImageRoute
+  '/notes/posts/$id': typeof NotesPostsIdRoute
+  '/api/notes/image/$id': typeof ApiNotesImageIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/manage': typeof ManageRoute
+  '/notes': typeof NotesRoute
+  '/opportunity': typeof OpportunityRoute
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
+  '/manage_/exits': typeof ManageExitsRoute
+  '/manage_/notes': typeof ManageNotesRoute
+  '/manage_/returns': typeof ManageReturnsRoute
+  '/notes_/$id': typeof NotesIdRoute
+  '/notes_/all': typeof NotesAllRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/quotes': typeof ApiCronQuotesRoute
+  '/api/notes/image': typeof ApiNotesImageRoute
+  '/notes_/posts/$id': typeof NotesPostsIdRoute
+  '/api/notes/image_/$id': typeof ApiNotesImageIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/manage' | '/users' | '/watch' | '/api/auth/$'
+  fullPaths:
+    | '/'
+    | '/login'
+    | '/manage'
+    | '/notes'
+    | '/opportunity'
+    | '/users'
+    | '/watch'
+    | '/manage/exits'
+    | '/manage/notes'
+    | '/manage/returns'
+    | '/notes/$id'
+    | '/notes/all'
+    | '/api/auth/$'
+    | '/api/cron/quotes'
+    | '/api/notes/image'
+    | '/notes/posts/$id'
+    | '/api/notes/image/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login' | '/manage' | '/users' | '/watch' | '/api/auth/$'
+  to:
+    | '/'
+    | '/login'
+    | '/manage'
+    | '/notes'
+    | '/opportunity'
+    | '/users'
+    | '/watch'
+    | '/manage/exits'
+    | '/manage/notes'
+    | '/manage/returns'
+    | '/notes/$id'
+    | '/notes/all'
+    | '/api/auth/$'
+    | '/api/cron/quotes'
+    | '/api/notes/image'
+    | '/notes/posts/$id'
+    | '/api/notes/image/$id'
   id:
     | '__root__'
     | '/'
     | '/login'
     | '/manage'
+    | '/notes'
+    | '/opportunity'
     | '/users'
     | '/watch'
+    | '/manage_/exits'
+    | '/manage_/notes'
+    | '/manage_/returns'
+    | '/notes_/$id'
+    | '/notes_/all'
     | '/api/auth/$'
+    | '/api/cron/quotes'
+    | '/api/notes/image'
+    | '/notes_/posts/$id'
+    | '/api/notes/image_/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LoginRoute: typeof LoginRoute
   ManageRoute: typeof ManageRoute
+  NotesRoute: typeof NotesRoute
+  OpportunityRoute: typeof OpportunityRoute
   UsersRoute: typeof UsersRoute
   WatchRoute: typeof WatchRoute
+  ManageExitsRoute: typeof ManageExitsRoute
+  ManageNotesRoute: typeof ManageNotesRoute
+  ManageReturnsRoute: typeof ManageReturnsRoute
+  NotesIdRoute: typeof NotesIdRoute
+  NotesAllRoute: typeof NotesAllRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiCronQuotesRoute: typeof ApiCronQuotesRoute
+  ApiNotesImageRoute: typeof ApiNotesImageRoute
+  NotesPostsIdRoute: typeof NotesPostsIdRoute
+  ApiNotesImageIdRoute: typeof ApiNotesImageIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -119,6 +274,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/notes': {
+      id: '/notes'
+      path: '/notes'
+      fullPath: '/notes'
+      preLoaderRoute: typeof NotesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/opportunity': {
+      id: '/opportunity'
+      path: '/opportunity'
+      fullPath: '/opportunity'
+      preLoaderRoute: typeof OpportunityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/users': {
       id: '/users'
       path: '/users'
@@ -133,11 +302,74 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WatchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/manage_/exits': {
+      id: '/manage_/exits'
+      path: '/manage/exits'
+      fullPath: '/manage/exits'
+      preLoaderRoute: typeof ManageExitsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/manage_/notes': {
+      id: '/manage_/notes'
+      path: '/manage/notes'
+      fullPath: '/manage/notes'
+      preLoaderRoute: typeof ManageNotesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/manage_/returns': {
+      id: '/manage_/returns'
+      path: '/manage/returns'
+      fullPath: '/manage/returns'
+      preLoaderRoute: typeof ManageReturnsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notes_/$id': {
+      id: '/notes_/$id'
+      path: '/notes/$id'
+      fullPath: '/notes/$id'
+      preLoaderRoute: typeof NotesIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notes_/all': {
+      id: '/notes_/all'
+      path: '/notes/all'
+      fullPath: '/notes/all'
+      preLoaderRoute: typeof NotesAllRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cron/quotes': {
+      id: '/api/cron/quotes'
+      path: '/api/cron/quotes'
+      fullPath: '/api/cron/quotes'
+      preLoaderRoute: typeof ApiCronQuotesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/notes/image': {
+      id: '/api/notes/image'
+      path: '/api/notes/image'
+      fullPath: '/api/notes/image'
+      preLoaderRoute: typeof ApiNotesImageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notes_/posts/$id': {
+      id: '/notes_/posts/$id'
+      path: '/notes/posts/$id'
+      fullPath: '/notes/posts/$id'
+      preLoaderRoute: typeof NotesPostsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/notes/image_/$id': {
+      id: '/api/notes/image_/$id'
+      path: '/api/notes/image/$id'
+      fullPath: '/api/notes/image/$id'
+      preLoaderRoute: typeof ApiNotesImageIdRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -147,9 +379,20 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LoginRoute: LoginRoute,
   ManageRoute: ManageRoute,
+  NotesRoute: NotesRoute,
+  OpportunityRoute: OpportunityRoute,
   UsersRoute: UsersRoute,
   WatchRoute: WatchRoute,
+  ManageExitsRoute: ManageExitsRoute,
+  ManageNotesRoute: ManageNotesRoute,
+  ManageReturnsRoute: ManageReturnsRoute,
+  NotesIdRoute: NotesIdRoute,
+  NotesAllRoute: NotesAllRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiCronQuotesRoute: ApiCronQuotesRoute,
+  ApiNotesImageRoute: ApiNotesImageRoute,
+  NotesPostsIdRoute: NotesPostsIdRoute,
+  ApiNotesImageIdRoute: ApiNotesImageIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

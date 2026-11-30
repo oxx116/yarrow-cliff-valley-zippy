@@ -5,6 +5,7 @@ import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { clearSignedOutLocal } from "@/lib/auth/signed-out";
 import { loadBrief } from "@/lib/access";
 import { ProviderMark } from "@/components/provider-mark";
+import { TickerLogo } from "@/components/ticker-logo";
 
 export function SiteHeader() {
   const path = useRouterState({ select: (state) => state.location.pathname });
@@ -16,14 +17,17 @@ export function SiteHeader() {
   const [dock, setDock] = useState(false);
   const [query, setQuery] = useState("");
   const [spark, setSpark] = useState(0);
+  const [stock, setStock] = useState("");
   const lastY = useRef(0);
   const glassWave = useRef(0);
+
+  const openedAt = useRef(0);
 
   useEffect(() => {
     const onScroll = () => {
       const y = window.scrollY;
-      const down = y > lastY.current + 6;
-      if (menu && down) setMenu(false);
+      const down = y > lastY.current + 8;
+      if (menu && down && Date.now() - openedAt.current > 450) setMenu(false);
       if (atHome) setDock(y > 160);
       else setDock(false);
       lastY.current = y;
@@ -32,6 +36,12 @@ export function SiteHeader() {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, [atHome, menu]);
+
+  useEffect(() => {
+    const onView = (event: Event) => setStock(String((event as CustomEvent<string>).detail ?? "").trim().toUpperCase());
+    window.addEventListener("app-stock", onView);
+    return () => window.removeEventListener("app-stock", onView);
+  }, []);
 
   useEffect(() => {
     setMenu(false);
@@ -45,12 +55,21 @@ export function SiteHeader() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function toggleMenu() {
+    setMenu((open) => {
+      const next = !open;
+      if (next) openedAt.current = Date.now();
+      return next;
+    });
+  }
+
   return (
-    <header className="sticky top-0 z-30 border-b border-black/5 bg-[#f4f3ef]/95 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-black/5">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[#f4f3ef]/95 backdrop-blur-xl" />
       <div className="relative mx-auto max-w-7xl px-5">
         <div className="relative flex h-16 items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-6">
-            <button type="button" aria-label="返回首页" className="flex min-w-0 items-center gap-2 text-ink" onClick={home}>
+            <button type="button" aria-label="返回首页" className={`flex min-w-0 items-center gap-2 text-ink ${dock && stock ? "max-md:invisible" : ""}`} onClick={home}>
               <svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true" className="shrink-0">
                 <path
                   fill="currentColor"
@@ -67,15 +86,24 @@ export function SiteHeader() {
             <button type="button" className={`hidden text-sm font-medium md:inline ${atHome ? "text-ink" : "text-muted"}`} onClick={home}>
               首页
             </button>
-            <Link to="/watch" className={`hidden text-sm font-medium md:inline ${path === "/watch" ? "text-ink" : "text-muted"}`}>
-              我的自选
+            <Link to="/opportunity" className={`hidden text-sm font-medium md:inline ${path === "/opportunity" ? "text-ink" : "text-muted"}`}>
+              Opportunity
+            </Link>
+            <Link to="/notes" className={`hidden text-sm font-medium md:inline ${path.startsWith("/notes") ? "text-ink" : "text-muted"}`}>
+              Lei Notes
             </Link>
           </div>
           <div className="hidden items-center gap-5 md:flex">
+            <Link to="/watch" className={`text-sm font-medium ${path === "/watch" ? "text-ink" : "text-muted"}`}>
+              我的自选
+            </Link>
             {admin ? (
               <>
                 <Link to="/manage" className={`text-sm font-medium ${path === "/manage" ? "text-ink" : "text-muted"}`}>
                   更新位置
+                </Link>
+                <Link to="/manage/notes" className={`text-sm font-medium ${path === "/manage/notes" ? "text-ink" : "text-muted"}`}>
+                  笔记管理
                 </Link>
                 <Link to="/users" className={`text-sm font-medium ${path === "/users" ? "text-ink" : "text-muted"}`}>
                   用户管理
@@ -86,10 +114,10 @@ export function SiteHeader() {
           </div>
           <button
             type="button"
-            className="grid size-10 shrink-0 place-items-center rounded-full text-ink md:hidden"
+            className="relative z-30 grid size-11 shrink-0 place-items-center rounded-full text-ink touch-manipulation md:hidden"
             aria-label={menu ? "关闭菜单" : "打开菜单"}
             aria-expanded={menu}
-            onClick={() => setMenu((open) => !open)}
+            onClick={toggleMenu}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5">
               {menu ? (
@@ -115,7 +143,7 @@ export function SiteHeader() {
               if (path === "/") window.dispatchEvent(new CustomEvent("app-find", { detail: ticker }));
               else window.location.assign(`/?q=${encodeURIComponent(ticker)}`);
             }}
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
+            className={`absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 ${stock ? "max-md:hidden" : ""}`}
           >
             <label className="relative block">
               <span className="sr-only">搜索股票代码</span>
@@ -134,9 +162,19 @@ export function SiteHeader() {
             </label>
           </form>
         ) : null}
+        {dock && stock && !menu ? (
+          <button
+            type="button"
+            className="absolute top-1/2 left-1/2 z-10 flex max-w-[calc(100%-6.5rem)] -translate-x-1/2 -translate-y-1/2 items-center gap-2 md:hidden"
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          >
+            <TickerLogo ticker={stock} />
+            <span className="text-lg font-bold tracking-tight text-ink">{stock}</span>
+          </button>
+        ) : null}
         <nav
-          className={`space-y-1 overflow-hidden transition-all duration-300 ease-out md:hidden ${
-            menu ? "max-h-96 border-t border-black/5 py-3 opacity-100" : "pointer-events-none max-h-0 border-transparent py-0 opacity-0"
+          className={`absolute top-full right-0 left-0 z-30 space-y-1 overflow-hidden bg-[#f4f3ef]/98 px-5 shadow-lg transition-all duration-300 ease-out md:hidden ${
+            menu ? "max-h-96 border-t border-black/5 py-3 opacity-100" : "pointer-events-none max-h-0 border-transparent py-0 opacity-0 shadow-none"
           }`}
         >
             <button
@@ -146,6 +184,18 @@ export function SiteHeader() {
             >
               首页
             </button>
+            <Link
+              to="/opportunity"
+              className={`block rounded-2xl px-3 py-3 text-base ${path === "/opportunity" ? "bg-white text-ink" : "text-ink"}`}
+            >
+              Opportunity
+            </Link>
+            <Link
+              to="/notes"
+              className={`block rounded-2xl px-3 py-3 text-base ${path.startsWith("/notes") ? "bg-white text-ink" : "text-ink"}`}
+            >
+              Lei Notes
+            </Link>
             <Link
               to="/watch"
               className={`block rounded-2xl px-3 py-3 text-base ${path === "/watch" ? "bg-white text-ink" : "text-ink"}`}
@@ -159,6 +209,12 @@ export function SiteHeader() {
                   className={`block rounded-2xl px-3 py-3 text-base ${path === "/manage" ? "bg-white text-ink" : "text-ink"}`}
                 >
                   更新位置
+                </Link>
+                <Link
+                  to="/manage/notes"
+                  className={`block rounded-2xl px-3 py-3 text-base ${path === "/manage/notes" ? "bg-white text-ink" : "text-ink"}`}
+                >
+                  笔记管理
                 </Link>
                 <Link
                   to="/users"

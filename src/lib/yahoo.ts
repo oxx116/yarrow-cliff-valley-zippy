@@ -50,30 +50,59 @@ function atEt(year: number, month: number, day: number, hour: number, minute: nu
   return new Date(Date.UTC(year, month - 1, day, hour + 5, minute, 0));
 }
 
-/** Latest Yahoo pull that should already have happened: 16:01, then again at 17:01. */
+/** Official close is taken once, at or after 16:30 ET. */
 export function lastCloseInstant(now = new Date()) {
   const parts = etParts(now);
   let cursor = { year: parts.year, month: parts.month, day: parts.day };
-  let hour = 17;
-  if (beforeClock(parts, 16, 1)) {
+  if (parts.weekday === "Sat" || parts.weekday === "Sun" || beforeClock(parts, 16, 5)) {
     cursor = previousDay(cursor.year, cursor.month, cursor.day);
-  } else if (beforeClock(parts, 17, 1)) {
-    hour = 16;
   }
-  for (let i = 0; i < 4; i += 1) {
-    const instant = atEt(cursor.year, cursor.month, cursor.day, hour, 1);
+  for (let i = 0; i < 6; i += 1) {
+    const instant = atEt(cursor.year, cursor.month, cursor.day, 16, 5);
     const weekday = etParts(instant).weekday;
     if (weekday !== "Sat" && weekday !== "Sun") return instant;
     cursor = previousDay(cursor.year, cursor.month, cursor.day);
-    hour = 17;
   }
-  return atEt(cursor.year, cursor.month, cursor.day, hour, 1);
+  return atEt(cursor.year, cursor.month, cursor.day, 16, 5);
 }
 
-export function officialCloseDue(now = new Date()) {
+export function openPullDue(now = new Date()) {
   const parts = etParts(now);
-  if (parts.weekday === "Sat" || parts.weekday === "Sun") return true;
-  return !beforeClock(parts, 16, 1);
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return false;
+  return parts.hour === 9 && parts.minute >= 31 && parts.minute < 36;
+}
+
+export function openVerifyDue(now = new Date()) {
+  const parts = etParts(now);
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return false;
+  return parts.hour === 9 && parts.minute >= 45 && parts.minute < 50;
+}
+
+export function closePullDue(now = new Date()) {
+  const parts = etParts(now);
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return false;
+  return parts.hour === 16 && parts.minute >= 5;
+}
+
+export function closeVerifyDue(now = new Date()) {
+  const parts = etParts(now);
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return false;
+  return parts.hour === 17 && parts.minute < 30;
+}
+
+export function lastOpenInstant(now = new Date()) {
+  const parts = etParts(now);
+  let cursor = { year: parts.year, month: parts.month, day: parts.day };
+  if (parts.weekday === "Sat" || parts.weekday === "Sun" || beforeClock(parts, 9, 31)) {
+    cursor = previousDay(cursor.year, cursor.month, cursor.day);
+  }
+  for (let i = 0; i < 6; i += 1) {
+    const instant = atEt(cursor.year, cursor.month, cursor.day, 9, 31);
+    const weekday = etParts(instant).weekday;
+    if (weekday !== "Sat" && weekday !== "Sun") return instant;
+    cursor = previousDay(cursor.year, cursor.month, cursor.day);
+  }
+  return atEt(cursor.year, cursor.month, cursor.day, 9, 31);
 }
 
 export function closeIsCurrent(storedIso: string | null, now = new Date()) {
@@ -81,6 +110,13 @@ export function closeIsCurrent(storedIso: string | null, now = new Date()) {
   const stored = new Date(storedIso).getTime();
   if (Number.isNaN(stored)) return false;
   return stored >= lastCloseInstant(now).getTime();
+}
+
+export function openIsCurrent(storedIso: string | null, now = new Date()) {
+  if (!storedIso) return false;
+  const stored = new Date(storedIso).getTime();
+  if (Number.isNaN(stored)) return false;
+  return stored >= lastOpenInstant(now).getTime();
 }
 
 function formatPrice(value: number) {
@@ -132,22 +168,28 @@ async function chartSession(ticker: string) {
   for (let i = 0; i < closes.length; i += 1) {
     if (opens[i] != null && closes[i] != null) filled.push(i);
   }
-  if (filled.length === 0) return { meta: result.meta, open: null, close: null, prevClose: null };
-  let ref = filled.length - 1;
-  const lastStamp = stamps[filled[ref]];
-  if (lastStamp) {
-    const bar = etParts(new Date(lastStamp * 1000));
-    const now = etParts(new Date());
-    const sameDay = bar.year === now.year && bar.month === now.month && bar.day === now.day;
-    if (sameDay && beforeClock(now, 16, 1) && ref > 0) ref -= 1;
-  }
-  const index = filled[ref];
-  const previous = ref > 0 ? closes[filled[ref - 1]] : null;
+  if (filled.length === 0) return { meta: result.meta, open: null, openAt: null, close: null, closeAt: null, prevClose: null };
+  const last = filled[filled.length - 1];
+  const lastStamp = stamps[last];
+  const now = etParts(new Date());
+  const lastBar = lastStamp ? etParts(new Date(lastStamp * 1000)) : null;
+  const todayBar = Boolean(
+    lastBar && lastBar.year === now.year && lastBar.month === now.month && lastBar.day === now.day,
+  );
+  const previous = filled.length > 1 ? filled[filled.length - 2] : null;
+  const marketOpen = !beforeClock(now, 9, 31);
+  const marketClosed = !beforeClock(now, 16, 30);
+  const openIndex = todayBar && marketOpen ? last : previous;
+  const closeIndex = todayBar && !marketClosed ? previous : last;
+  const openStamp = openIndex != null ? stamps[openIndex] : null;
+  const closeStamp = closeIndex != null ? stamps[closeIndex] : null;
   return {
     meta: result.meta,
-    open: opens[index],
-    close: closes[index],
-    prevClose: previous,
+    open: openIndex != null ? opens[openIndex] : null,
+    openAt: openStamp ? new Date(openStamp * 1000).toISOString() : null,
+    close: closeIndex != null ? closes[closeIndex] : null,
+    closeAt: closeStamp ? new Date(closeStamp * 1000).toISOString() : null,
+    prevClose: previous != null ? closes[previous] : null,
   };
 }
 
@@ -171,18 +213,83 @@ async function trailingPe(ticker: string) {
   return Number.isFinite(value) ? formatFact(value) : "";
 }
 
+export async function yahooTodayOpen(symbol: string) {
+  const ticker = symbol.trim().toUpperCase();
+  if (!ticker) return null;
+  const response = await fetch(
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=5d`,
+    { headers },
+  );
+  if (!response.ok) return null;
+  const body = (await response.json()) as {
+    chart?: {
+      result?: Array<{
+        timestamp?: Array<number>;
+        meta?: { shortName?: string; longName?: string };
+        indicators?: { quote?: Array<{ open?: Array<number | null> }> };
+      }>;
+    };
+  };
+  const result = body.chart?.result?.[0];
+  const opens = result?.indicators?.quote?.[0]?.open ?? [];
+  const stamps = result?.timestamp ?? [];
+  for (let i = stamps.length - 1; i >= 0; i -= 1) {
+    const open = opens[i];
+    const stamp = stamps[i];
+    if (open == null || !Number.isFinite(open) || !stamp) continue;
+    const bar = etParts(new Date(stamp * 1000));
+    const now = etParts(new Date());
+    if (bar.year !== now.year || bar.month !== now.month || bar.day !== now.day) return null;
+    return {
+      open: formatPrice(open),
+      name: (result?.meta?.longName || result?.meta?.shortName || "").trim(),
+    };
+  }
+  return null;
+}
+
+const finnhubKey = process.env.FINNHUB_KEY || "dc27lr9r01qjj5fhin80dc27lr9r01qjj5fhin8g";
+
+async function finnhubQuote(ticker: string) {
+  const response = await fetch(
+    `https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(ticker)}&token=${finnhubKey}`,
+    { headers },
+  );
+  if (!response.ok) return null;
+  const body = (await response.json()) as { c?: number; o?: number; pc?: number; t?: number };
+  if (!body || body.c == null || !Number.isFinite(body.c)) return null;
+  const now = etParts(new Date());
+  const beforeOpen = beforeClock(now, 9, 31);
+  const marketClosed = !beforeClock(now, 16, 30);
+  const closeDay = marketClosed && !beforeOpen ? now : etParts(lastCloseInstant());
+  const closeAt = atEt(closeDay.year, closeDay.month, closeDay.day, 16, 5).toISOString();
+  const openDay = beforeOpen ? etParts(lastOpenInstant()) : now;
+  const openAt = atEt(openDay.year, openDay.month, openDay.day, 9, 31).toISOString();
+  const price = beforeOpen || marketClosed ? body.c : body.pc ?? body.c;
+  return {
+    price: formatPrice(price),
+    at: closeAt,
+    open: body.o != null && Number.isFinite(body.o) && body.o > 0 ? formatPrice(body.o) : "",
+    openAt,
+    name: "",
+  };
+}
+
 export async function yahooQuote(symbol: string) {
   const ticker = symbol.trim().toUpperCase();
   if (!ticker) return null;
+  const finnhub = await finnhubQuote(ticker).catch(() => null);
+  if (finnhub?.price) return finnhub;
   const session = await chartSession(ticker);
   const price = session?.close ?? session?.meta.regularMarketPrice;
   const time = session?.meta.regularMarketTime;
   if (price == null || !Number.isFinite(price) || !time) return null;
   return {
     price: formatPrice(price),
-    at: new Date(time * 1000).toISOString(),
+    at: session.closeAt ?? new Date(time * 1000).toISOString(),
     name: (session.meta.longName || session.meta.shortName || "").trim(),
     open: session.open != null && Number.isFinite(session.open) ? formatPrice(session.open) : "",
+    openAt: session.openAt ?? "",
   };
 }
 
@@ -328,4 +435,99 @@ export const getYahooFacts = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) => {
     await requireActive(context.userId);
     return yahooFacts(data.ticker);
+  });
+
+async function yahooSessionCloses(symbol: string): Promise<number[]> {
+  const response = await fetch(
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d&includePrePost=false`,
+    { headers },
+  );
+  if (!response.ok) return [];
+  const body = (await response.json()) as {
+    chart?: {
+      result?: Array<{
+        timestamp?: number[];
+        indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+      }>;
+    };
+  };
+  const result = body.chart?.result?.[0];
+  const times = result?.timestamp ?? [];
+  const closes = result?.indicators?.quote?.[0]?.close ?? [];
+  const points: { day: string; close: number }[] = [];
+  for (let i = 0; i < times.length; i += 1) {
+    const close = closes[i];
+    if (close == null || !Number.isFinite(close)) continue;
+    const day = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(times[i] * 1000));
+    points.push({ day, close });
+  }
+  if (points.length < 2) return [];
+  const session = points[points.length - 1].day;
+  return points.filter((point) => point.day === session).map((point) => point.close);
+}
+
+export const getBoardSparks = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: unknown) => {
+    const raw = (input as { tickers?: unknown })?.tickers;
+    const tickers = Array.isArray(raw)
+      ? [...new Set(raw.map((item) => String(item).trim().toUpperCase()).filter((item) => /^[A-Z0-9.]{1,16}$/.test(item)))].slice(0, 40)
+      : [];
+    return { tickers };
+  })
+  .handler(async ({ data, context }) => {
+    await requireActive(context.userId);
+    const sparks: Record<string, number[]> = {};
+    if (data.tickers.length === 0) return sparks;
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    await sql`
+      create table if not exists spark_cache (
+        ticker text primary key,
+        closes jsonb not null,
+        updated_at timestamptz not null default now()
+      )
+    `;
+    const cached = await sql.query<{ ticker: string; closes: number[] | string; fresh: boolean }>(
+      `select ticker, closes, updated_at > now() - interval '5 minutes' as fresh
+       from spark_cache where ticker = any($1::text[])`,
+      [data.tickers],
+    );
+    const stale = new Set(data.tickers);
+    for (const row of cached) {
+      const closes = typeof row.closes === "string" ? (JSON.parse(row.closes) as number[]) : row.closes;
+      if (!Array.isArray(closes) || closes.length < 2) continue;
+      if (row.fresh) {
+        sparks[row.ticker.toUpperCase()] = closes;
+        stale.delete(row.ticker.toUpperCase());
+      }
+    }
+    const missing = [...stale];
+    let cursor = 0;
+    async function pull() {
+      while (cursor < missing.length) {
+        const ticker = missing[cursor];
+        cursor += 1;
+        try {
+          const closes = await yahooSessionCloses(ticker);
+          if (closes.length < 2) continue;
+          sparks[ticker] = closes;
+          await sql`
+            insert into spark_cache (ticker, closes, updated_at)
+            values (${ticker}, ${JSON.stringify(closes)}::jsonb, now())
+            on conflict (ticker) do update
+            set closes = excluded.closes, updated_at = now()
+          `;
+        } catch {
+          continue;
+        }
+      }
+    }
+    await Promise.all([pull(), pull(), pull(), pull(), pull(), pull()]);
+    return sparks;
   });
