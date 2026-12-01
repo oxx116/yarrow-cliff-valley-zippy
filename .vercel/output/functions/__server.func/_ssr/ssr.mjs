@@ -1,20 +1,17 @@
 import { r as __exportAll } from "../_runtime.mjs";
-import { t as __exportAll$1 } from "./rolldown-runtime-D7D4PA-g.mjs";
+import { n as getResponse, r as requestHandler } from "./server-MgG1NBhs.mjs";
 import { A as toCrossJSONAsync, B as executeRewriteInput, F as getStylesheetHref, G as isPromise, I as resolveManifestAssetLink, J as parseRedirect, L as resolveManifestCssLink, O as fromJSON, P as getScriptPreloadAttrs, R as waitForReason, V as invariant, W as isDangerousProtocol, X as isNotFound, Y as rootRouteId, Z as require_react, a as isSsrResponse, c as stripSsrResponseBody, i as disposeSsrResponse, j as toCrossJSONStream, m as RouterProvider, n as bindSsrResponseToRequest, o as normalizeSsrResponse, q as isRedirect, r as defineHandlerCallback, s as replaceSsrResponse, t as renderRouterToStream, w as require_jsx_runtime, z as _getRenderedMatches } from "../_libs/@tanstack/react-router+[...].mjs";
 import { n as createServerHistory } from "../_libs/tanstack__history.mjs";
 import { a as defaultSerovalDeserializerPlugins, i as createRawStreamRPCPlugin, n as attachRouterServerSsrUtils, o as makeSerovalPlugin, r as getNormalizedURL, s as createSerializationAdapter, t as mergeHeaders } from "../_libs/@tanstack/router-core+[...].mjs";
-import { n as setCookie, r as toResponse, t as H3Event } from "../_libs/h3-v2+rou3.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 //#region node_modules/.nitro/vite/services/ssr/index.js
 var ssr_exports = /* @__PURE__ */ __exportAll({
-	a: () => getServerFnById,
 	createServerEntry: () => createServerEntry,
 	default: () => server_default,
-	i: () => TSS_SERVER_FUNCTION,
-	n: () => createMiddleware,
-	o: () => getRequest,
-	r: () => createServerFn,
-	t: () => server_exports
+	i: () => getServerFnById,
+	n: () => createServerFn,
+	r: () => TSS_SERVER_FUNCTION,
+	t: () => createMiddleware
 });
 require_react();
 var import_jsx_runtime = require_jsx_runtime();
@@ -27,90 +24,6 @@ var defaultStreamHandler = defineHandlerCallback(({ request, router, responseHea
 	responseHeaders,
 	children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StartServer, { router })
 }));
-var GLOBAL_EVENT_STORAGE_KEY = Symbol.for("tanstack-start:event-storage");
-var globalObj$1 = globalThis;
-if (!globalObj$1[GLOBAL_EVENT_STORAGE_KEY]) globalObj$1[GLOBAL_EVENT_STORAGE_KEY] = new AsyncLocalStorage();
-var eventStorage = globalObj$1[GLOBAL_EVENT_STORAGE_KEY];
-function isPromiseLike(value) {
-	return (typeof value === "object" || typeof value === "function") && value !== null && typeof value.then === "function";
-}
-function getSetCookieValues(headers) {
-	const headersWithSetCookie = headers;
-	if (typeof headersWithSetCookie.getSetCookie === "function") return headersWithSetCookie.getSetCookie();
-	const value = headers.get("set-cookie");
-	return value ? [value] : [];
-}
-function mergeEventResponseHeaders(response, event) {
-	if (response.ok) return;
-	const eventSetCookies = getSetCookieValues(event.res.headers);
-	if (eventSetCookies.length === 0) return;
-	const responseSetCookies = getSetCookieValues(response.headers);
-	response.headers.delete("set-cookie");
-	for (const cookie of responseSetCookies) response.headers.append("set-cookie", cookie);
-	for (const cookie of eventSetCookies) response.headers.append("set-cookie", cookie);
-}
-function finalizeResponse(value, event) {
-	const response = ensureResponse(value);
-	mergeEventResponseHeaders(response, event);
-	return response;
-}
-function finalizeMaybeResponse(value, event) {
-	if (isPromiseLike(value)) return Promise.resolve(value).then((resolved) => finalizeResponse(resolved, event), (error) => finalizeResponse(handleResponseError(error), event));
-	return finalizeResponse(value, event);
-}
-function ensureResponse(value) {
-	if (value instanceof Response) return value;
-	return new Response("Internal Server Error", { status: 500 });
-}
-function handleResponseError(error) {
-	if (error instanceof Response) return error;
-	if (error instanceof Error) throw error;
-	return new Response("Internal Server Error", { status: 500 });
-}
-function requestHandler(handler) {
-	return (request, requestOpts) => {
-		let h3Event;
-		try {
-			h3Event = new H3Event(request);
-		} catch (error) {
-			if (error instanceof URIError) return new Response(null, {
-				status: 400,
-				statusText: "Bad Request"
-			});
-			throw error;
-		}
-		let response;
-		try {
-			response = eventStorage.run({ h3Event }, () => handler(request, requestOpts));
-		} catch (error) {
-			response = handleResponseError(error);
-		}
-		return toResponse(finalizeMaybeResponse(response, h3Event), h3Event);
-	};
-}
-function getH3Event() {
-	const event = eventStorage.getStore();
-	if (!event) throw new Error(`No StartEvent found in AsyncLocalStorage. Make sure you are using the function within the server runtime.`);
-	return event.h3Event;
-}
-function getRequest() {
-	return getH3Event().req;
-}
-/**
-* Set a cookie value by name.
-* @param name Name of the cookie to set
-* @param value Value of the cookie to set
-* @param options {CookieSerializeOptions} Options for serializing the cookie
-* ```ts
-* setCookie('Authorization', '1234567')
-* ```
-*/
-function setCookie$1(name, value, options) {
-	setCookie(getH3Event(), name, value, options);
-}
-function getResponse() {
-	return getH3Event().res;
-}
 var HEADERS = { TSS_SHELL: "X-TSS_SHELL" };
 /**
 * @description Returns the router manifest data that should be sent to the client.
@@ -122,7 +35,7 @@ var HEADERS = { TSS_SHELL: "X-TSS_SHELL" };
 * the dev styles URL for route-scoped CSS collection.
 */
 async function getStartManifest(matchedRoutes) {
-	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-Be2dg8cD.mjs");
+	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-DLjzDoLZ.mjs");
 	const startManifest = tsrStartManifest();
 	let routes = startManifest.routes;
 	routes[rootRouteId];
@@ -142,25 +55,209 @@ async function getStartManifest(matchedRoutes) {
 	};
 }
 var manifest = {
+	"002ab1fa8612d8fffe044c54d9eecf6584cf8a67374087fc880eb65dda466153": {
+		functionName: "getTechCandles_createServerFn_handler",
+		importer: () => import("./patterns-B2VfHg1Z.mjs")
+	},
 	"003bdb2cbb583b60ed14cad15ee9c761e8e29360c25b122bc7a5e94f8fe9dbfc": {
 		functionName: "saveLevel_createServerFn_handler",
-		importer: () => import("./levels-BcLvSj6x.mjs")
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"04b5cf06efcae00a0edd624db2451d220a43da85e726eb2ab0cd28251db3c45d": {
+		functionName: "noteStockClick_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"111889565a2d4f6ef92ecd7171214c7cf26de167b8e00f6d2710230e7037465e": {
+		functionName: "listBreakoutBook_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"138cd9834155f0134e2c10f9bdef98ce176880923ac9dac12facf5679673285c": {
+		functionName: "listPosts_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"18a20bddac08b8df6e38b159e22bdf4246e8ae6a8872ed0a91453a018422721c": {
+		functionName: "saveBreakoutExit_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
 	},
 	"1b993b2b26fe3bd6bab8646e2ec85fbf8ad254fef3c7eedd12ad65e6d852425a": {
 		functionName: "deleteLevel_createServerFn_handler",
-		importer: () => import("./levels-BcLvSj6x.mjs")
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"1d0c43e0fe84845dcd010357a4ed101b5e16abc680af116df356a089b717f0ca": {
+		functionName: "addWatch_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"1de1faf2e328e0e312243878a265e4a935b3bc366b0e128edf8ac3fc25872d7a": {
+		functionName: "listWatch_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"20472c4229f33f3c077f21c1bb5bbcd0b1c180d5a54cfeceed203b6b0c89e5bd": {
+		functionName: "batchMembers_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"22edf8415625cd449e936b7a5fe825ca36cf7ef364ddd21856dd518fb74bbd76": {
+		functionName: "resetMemberPassword_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"255b13ac911579347c5713dd351fab276b77a09b7b8458f17d7b82836d951ae2": {
+		functionName: "getNote_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"27e6e1e01d08a5383784972354597521f48f4fe81354e05df50e264356d7ed5c": {
+		functionName: "deleteMember_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"42d4fe40094a67343716d95c93397b6ddeff4faeb36dd7be5e0ba67ad4f29ad6": {
+		functionName: "syncPatternMarks_createServerFn_handler",
+		importer: () => import("./patterns-B2VfHg1Z.mjs")
+	},
+	"4b07d22a5b158043c5b89cae07f8d336afde0d21cc030d64e860fe7f27f32e34": {
+		functionName: "indexQuote_createServerFn_handler",
+		importer: () => import("./btc-C3Cte53e.mjs")
 	},
 	"4fb42c3a2cdc2b98578311b2fb5d95c60f5335e02a2b038b52665c101f66da27": {
 		functionName: "getAdminStatus_createServerFn_handler",
-		importer: () => import("./levels-BcLvSj6x.mjs")
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"55b1ae3db69afa7d2398c508d931da62f38d0b3bdd411fb378dea8031d184e17": {
+		functionName: "removeWatch_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"56544295865268f52687671ac347c1bbf4c46a737cdf203c9f74a821007d9be7": {
+		functionName: "btcQuote_createServerFn_handler",
+		importer: () => import("./btc-C3Cte53e.mjs")
+	},
+	"5b9ad51e2b561ff30289d9207cd1920cae71ff4625138577aa092d8dd060cee3": {
+		functionName: "endSession_createServerFn_handler",
+		importer: () => import("./end-session-CzaVD_2u.mjs")
+	},
+	"6191ccf3b8fd94b917941bf616ee3fed3a90753ea6df58767a0e09c0ed2e840f": {
+		functionName: "deleteBreakoutEntry_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"6612f0bb0bbb800dd78dedcaa45c5fbbd64d27961cf36bffa3070d42b8309ba2": {
+		functionName: "registrationOpen_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"686543df040bfc0465c69f2f0200a4cdb5bad0b8d3f1d4282ef09cb3197e4a51": {
+		functionName: "deletePost_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"766f4687a25d1da55d5da5ce3ea722bbd468fbc63bd92178f74e417252247dcf": {
+		functionName: "saveBreakoutEntry_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"80fb5986a1687821e7c7a01933bdaa9525581f30de55d4fe7ca2cf45754b44fd": {
+		functionName: "myAccount_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
 	},
 	"85bcc11f67204b1d3b88ae0700e3234265ba173026e5aec8038948158a0d6818": {
 		functionName: "listLevels_createServerFn_handler",
-		importer: () => import("./levels-BcLvSj6x.mjs")
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"883cbb95765a7ae7286edb6073113fe09be60508fad200fc02c9590872de1d43": {
+		functionName: "getLevel_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"8c350fde04f578d8874eb0eea84945499e78d41e154a13e3a1ea907ccb2cf963": {
+		functionName: "deleteNote_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"8ea9659ed717b728cddb474b8360d91121fa69837ce18ae41dfb070ffe66f983": {
+		functionName: "refreshClosesOnly_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"8ecacff27521623dc93b8b24034c1bdd903b2f1f30fcca8fcc84cd51d920d530": {
+		functionName: "indicesQuote_createServerFn_handler",
+		importer: () => import("./btc-C3Cte53e.mjs")
+	},
+	"8fb83e82aec27803e0481eb2ed66c2cfdc9839c3f3b434ea3ee5424141ad9c04": {
+		functionName: "firstArrival_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"937eeab6eb369f662ade79b4bda979bff1c7d7c6768b86c4e98563e84d3013b4": {
+		functionName: "deleteBreakoutExit_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"9893a21cecf9328291c97894ea74488705ec15ba3d1f7ca6fc87d219049cfd2c": {
+		functionName: "listNotes_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"9b066d5ca6cf4e604d7a675c47bc4218dc4de504d4640d96efda028650b1244e": {
+		functionName: "savePost_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"a2379a67e813b63a8f77f91eb55bb271f0e96d8b69f0f68e264d7689b9eb6852": {
+		functionName: "listHome_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"a5fc55e198f4eb543b573d511de17e1edfdc622dd4226713094fdfdd345752dd": {
+		functionName: "listStockClicks_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
 	},
 	"ab885fbb84af5fbc63d1e7380b6435634b141468de7169bd958cccacc9276f0f": {
 		functionName: "claimAdmin_createServerFn_handler",
-		importer: () => import("./levels-BcLvSj6x.mjs")
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"b17ad88b5f2e274eb1db8a9401e8ad7d07d26286bdae211f293d4b9f9e7f3995": {
+		functionName: "oilQuote_createServerFn_handler",
+		importer: () => import("./btc-C3Cte53e.mjs")
+	},
+	"b25c68bfaae9e8fcc463bad1aff53707044a4c82f604a97c4fc73058a5ee6c0d": {
+		functionName: "refreshOpensOnly_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"b76ee9a4a7534124df077920b365cde484f6867eac4a76967404291af285b443": {
+		functionName: "getPost_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"c96d43c8cd04153a2d68fd0067bf567f882ebe99166bad221bb47e77390cfb01": {
+		functionName: "listOpportunities_createServerFn_handler",
+		importer: () => import("./opportunity-DYmV9P_J.mjs")
+	},
+	"cb631175b6c479f5a785cf9b2a710d0e081dd8e707de94dece2e4b72c22e299b": {
+		functionName: "listBreakoutExits_createServerFn_handler",
+		importer: () => import("./levels-BX6LDa76.mjs")
+	},
+	"d2630ce0e286e8144d4427d195415b7f644accf1997e8ba4213dcbecf565a03a": {
+		functionName: "getYahooFacts_createServerFn_handler",
+		importer: () => import("./yahoo-CnK_10Yf.mjs")
+	},
+	"d3826788380753f55a2590d4f171c267b0cdeb4d3645de9dbeedaaa908c0ea3e": {
+		functionName: "saveNote_createServerFn_handler",
+		importer: () => import("./notes-CRPKlJ1L.mjs")
+	},
+	"d3f01cefcdf233bb91e7cfefb5360180feb8d97ecae64edc9adf2317c9b1add5": {
+		functionName: "siteAccess_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"d4b29c48e91ed95a13c23a0e5e9df1724cdab66ef681d453e9009c232979a0c6": {
+		functionName: "createMember_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"d5e2ef6be4bdce8e738a82c4925a840090b1d2d317998a9ed7a178a03dacc61e": {
+		functionName: "sessionBrief_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"d8fc3df6343924592c525f325c3ee4e9727fbb625031843a3598868e0af98c41": {
+		functionName: "getYahooCandles_createServerFn_handler",
+		importer: () => import("./yahoo-CnK_10Yf.mjs")
+	},
+	"dedc3b001280529b8733546cf73cb377d490898a48f7a0462a2761f885201062": {
+		functionName: "setMemberAccess_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"e4188124784275ca6811a1cc2aab70e542938cadd8bc1da1646c23197c969364": {
+		functionName: "cnnFearGreed_createServerFn_handler",
+		importer: () => import("./btc-C3Cte53e.mjs")
+	},
+	"fe1e79e48995fb18a7406006c621082a0cb42d829d82225b4135e044c2c97fd6": {
+		functionName: "listMembers_createServerFn_handler",
+		importer: () => import("./access-BjGJWtBE.mjs")
+	},
+	"fed67330d7f415c31e662196c8a890cb62b0382bd6b6431fc4ffaeeaefb07a7d": {
+		functionName: "getBoardSparks_createServerFn_handler",
+		importer: () => import("./yahoo-CnK_10Yf.mjs")
 	}
 };
 async function getServerFnById(id, access) {
@@ -1565,7 +1662,7 @@ var getBaseManifest = getProdBaseManifest;
 var createEarlyHintsForRequest = createEarlyHintsCollector;
 async function loadEntries() {
 	const [routerEntry, startEntry, pluginAdapters] = await Promise.all([
-		import("./router-zuBTRWaf.mjs").then((n) => n.t),
+		import("./router-C5VIFrTY.mjs").then((n) => n.t),
 		import("./start-5Z2QO8AU.mjs"),
 		import("./empty-plugin-adapters-D9UWiqvJ.mjs")
 	]);
@@ -2022,7 +2119,6 @@ async function handleServerRoutes({ getRouter, request, url, executeRouter, cont
 		handlerType: "router"
 	}, request.signal, terminalNext));
 }
-var server_exports = /* @__PURE__ */ __exportAll$1({ setCookie: () => setCookie$1 });
 var fetch = createStartHandler(defaultStreamHandler);
 function createServerEntry(entry) {
 	return { async fetch(...args) {
@@ -2031,4 +2127,4 @@ function createServerEntry(entry) {
 }
 var server_default = createServerEntry({ fetch });
 //#endregion
-export { getServerFnById as a, createServerEntry, server_default as default, TSS_SERVER_FUNCTION as i, createMiddleware as n, getRequest as o, createServerFn as r, ssr_exports as s, server_exports as t };
+export { ssr_exports as a, createServerEntry, server_default as default, getServerFnById as i, createServerFn as n, TSS_SERVER_FUNCTION as r, createMiddleware as t };

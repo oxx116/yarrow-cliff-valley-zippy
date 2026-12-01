@@ -12,7 +12,7 @@ var install_page_default = "<!DOCTYPE html>\n<html lang=\"en\" class=\"device-de
 //#endregion
 //#region \0virtual:grok-og-identity
 var grokOgIdentity = { "site": {
-	"title": "本值",
+	"title": "MetricTrader",
 	"card": "custom",
 	"color": "F5F5F7",
 	"image": "/og.jpg"

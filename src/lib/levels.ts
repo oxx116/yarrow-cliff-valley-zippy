@@ -1024,6 +1024,32 @@ export const listLevels = createServerFn({ method: "GET" })
     return levels;
   });
 
+
+export const getLevel = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .inputValidator((data: { ticker: string }) => data)
+  .handler(async ({ data, context }) => {
+    await requireActive(context.userId);
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    const rows = await sql<LevelRow>`
+      select id, name, ticker, brief, last_close, right_side, breakout_close,
+             value_2026, value_2027, comment,
+             to_char(comment_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as comment_at,
+             to_char(support_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as support_at,
+             to_char(resistance_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as resistance_at,
+             to_char(updated_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as updated_on,
+             to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at,
+             to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as close_at,
+             to_char(open_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as open_at,
+             last_open
+      from levels
+      where upper(ticker) = ${data.ticker.trim().toUpperCase()}
+      limit 1
+    `;
+    return rows[0] ? toLevel(rows[0]) : null;
+  });
+
 export const listHome = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {

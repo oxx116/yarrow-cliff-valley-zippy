@@ -1,0 +1,1 @@
+import{a as e}from"./rolldown-runtime-B0Z9INg1.js";import{c as t}from"./client-DdG3vi3x.js";import{t as n}from"./jsx-runtime-B74pBk57.js";var r=e(t(),1);n();var i=`/login`;function a({to:e=i}){return(0,r.useEffect)(()=>{window.location.replace(e)},[e]),null}export{a as t};

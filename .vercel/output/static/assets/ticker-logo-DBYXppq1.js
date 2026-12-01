@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-B74pBk57.js";var t=e();function n({ticker:e}){let n=e.trim().toUpperCase();return n?(0,t.jsx)(`img`,{src:`https://assets.parqet.com/logos/symbol/${n}`,alt:``,width:32,height:32,className:`ticker-mark h-8 w-8 shrink-0 rounded-lg object-contain`,onError:e=>e.currentTarget.remove()}):null}export{n as t};

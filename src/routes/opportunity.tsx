@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { RequireAccess } from "@/components/require-access";
 import { TickerLogo } from "@/components/ticker-logo";
-import { listOpportunities, type OpportunityBoard, type OpportunityItem } from "@/lib/opportunity";
+import { listOpportunities, loadFolds, saveFold, type OpportunityBoard, type OpportunityItem } from "@/lib/opportunity";
+import { parseBrief } from "@/lib/brief";
 
 export const Route = createFileRoute("/opportunity")({ component: OpportunityPage });
 
@@ -44,11 +45,58 @@ function MiniCandles({ candles }: { candles: { o: number; h: number; l: number; 
   );
 }
 
+const BOARD_KEY = "mt-opp-board";
+let memoryBoard: OpportunityBoard | null = null;
+
+function readBoard(): OpportunityBoard | null {
+  if (memoryBoard) return memoryBoard;
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(BOARD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OpportunityBoard;
+    if (!parsed || !Array.isArray(parsed.strong)) return null;
+    memoryBoard = parsed;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeBoard(board: OpportunityBoard) {
+  memoryBoard = board;
+  try {
+    sessionStorage.setItem(BOARD_KEY, JSON.stringify(board));
+  } catch {
+    /* cache is optional */
+  }
+}
+
+function StockLink({ ticker, className, children }: { ticker: string; className: string; children: ReactNode }) {
+  const router = useRouter();
+  const href = `/?q=${encodeURIComponent(ticker)}`;
+  return (
+    <a
+      href={href}
+      className={className}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        sessionStorage.setItem("mt-opp-scroll", String(window.scrollY));
+        sessionStorage.setItem("mt-open-ticker", ticker);
+        router.history.push(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 function MiniCard({ item }: { item: OpportunityItem }) {
   const hot = item.score > 80;
   return (
-    <a
-      href={`/?q=${encodeURIComponent(item.ticker)}`}
+    <StockLink
+      ticker={item.ticker}
       className={`group flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-3.5 transition-all hover:-translate-y-0.5 hover:shadow-md ${hot ? "border-[#b7e0c2] bg-[#e8f6ec]" : "border-black/5 bg-white hover:border-black/10"}`}
     >
       <span className="flex min-w-0 flex-col">
@@ -80,24 +128,181 @@ function MiniCard({ item }: { item: OpportunityItem }) {
         <MiniCandles candles={item.candles} />
         {item.zone ? <span className="text-[11px] font-medium text-[#3d6f8f]">{item.zone}</span> : null}
       </span>
-    </a>
+    </StockLink>
   );
 }
 
-function FrameGroup({ frame, items }: { frame: string; items: OpportunityItem[] }) {
+
+function ZonePosition({ brief, close, open }: { brief?: string; close: string; open?: string }) {
+  if (!brief) return null;
+  const price = Number(close);
+  const openPrice = Number(open);
+  const parsed = parseBrief(brief);
+  const zones = [
+    ...parsed.support.map((z) => ({ low: Number(z.low), high: Number(z.high), kind: "支撑" as const })),
+    ...parsed.resistance.map((z) => ({ low: Number(z.low), high: Number(z.high), kind: "压力" as const })),
+  ].filter((z) => Number.isFinite(z.low) && Number.isFinite(z.high) && z.high >= z.low);
+  if (zones.length === 0) return null;
+  let target = zones.find((z) => Number.isFinite(price) && price >= z.low && price <= z.high);
+  if (!target) target = zones[0];
+  const span = target.high - target.low || 1;
+  const raw = Number.isFinite(price) ? ((price - target.low) / span) * 100 : 50;
+  const pct = Math.max(4, Math.min(96, raw));
+  const barColor = target.kind === "支撑" ? "#1d7a45" : "#c41e16";
+  const up = Number.isFinite(price) && Number.isFinite(openPrice) ? price > openPrice : null;
+  const priceColor = up === null ? "text-ink" : up ? "text-[#00a650]" : "text-[#c41e16]";
+  const pctLabel = Number.isFinite(price) ? `${Math.round(raw)}%` : "—";
+  return (
+    <span className="mt-2 block w-full">
+      <span className="relative block pt-4">
+        {Number.isFinite(price) ? (
+          <span className={`absolute -top-0.5 -translate-x-1/2 text-[9px] font-semibold ${priceColor}`} style={{ left: `${pct}%` }}>
+            {pctLabel}
+            <span className="block text-center text-[8px] leading-none">▼</span>
+          </span>
+        ) : null}
+        <span className="relative block h-1.5 w-full rounded-full bg-black/10">
+          <span className="absolute top-0 bottom-0 left-0 rounded-full" style={{ width: `${Math.max(0, Math.min(100, raw))}%`, background: barColor }} />
+        </span>
+      </span>
+      <span className="mt-1 flex justify-between text-[10px] text-[#8b9198]">
+        <span>{target.low}</span>
+        <span>{target.high}</span>
+      </span>
+    </span>
+  );
+}
+
+function ZoneCard({ item }: { item: OpportunityItem }) {
+  const close = Number(item.close);
+  const open = Number(item.open);
+  const up = Number.isFinite(close) && Number.isFinite(open) ? close > open : null;
+  const priceColor = up === null ? "text-ink" : up ? "text-[#00a650]" : "text-[#c41e16]";
+  return (
+    <StockLink
+      ticker={item.ticker}
+      className="flex flex-col rounded-xl border border-black/5 bg-white px-2.5 py-2 transition-all hover:-translate-y-0.5 hover:shadow-md"
+    >
+      <span className="flex items-center justify-between gap-1.5">
+        <span className="flex items-center gap-1.5 min-w-0">
+          <TickerLogo ticker={item.ticker} />
+          <span className="truncate text-sm font-bold text-ink">{item.ticker}</span>
+        </span>
+        <span className={`shrink-0 text-base font-bold tabular-nums ${priceColor}`}>{money(item.close)}</span>
+      </span>
+      <span className="mt-1 text-sm font-medium text-[#3d6f8f]">{item.label}</span>
+      {item.on ? <span className="mt-0.5 text-[10px] text-[#8b9198]">{item.on}</span> : null}
+      <ZonePosition brief={item.brief} close={item.close} open={item.open} />
+    </StockLink>
+  );
+}
+
+const FoldCtx = createContext<{
+  folds: Record<string, boolean>;
+  ready: boolean;
+  toggle: (key: string, fallback: boolean) => void;
+}>({
+  folds: {},
+  ready: false,
+  toggle: () => undefined,
+});
+
+function useFold(key: string, fallback: boolean) {
+  const ctx = useContext(FoldCtx);
+  const open = ctx.ready && Object.prototype.hasOwnProperty.call(ctx.folds, key) ? ctx.folds[key] : fallback;
+  const toggle = () => ctx.toggle(key, fallback);
+  return [open, toggle] as const;
+}
+
+function FoldChevron({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`h-4 w-4 shrink-0 text-[#5c7d90] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true">
+      <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ZoneBoard({
+  title,
+  items,
+  accent,
+}: {
+  title: string;
+  items: OpportunityItem[];
+  accent: string;
+}) {
+  const [q, setQ] = useState("");
+  const [byPct, setByPct] = useState(false);
+  const [open, toggle] = useFold(title, false);
+  const filtered = items.filter((item) => !q || item.ticker.toUpperCase().includes(q.toUpperCase()));
+  const sorted = [...filtered].sort((a, b) => {
+    if (byPct) return (b.pct ?? 0) - (a.pct ?? 0) || a.ticker.localeCompare(b.ticker);
+    return String(b.enteredAt ?? "").localeCompare(String(a.enteredAt ?? "")) || a.ticker.localeCompare(b.ticker);
+  });
+  return (
+    <section className="rounded-3xl border border-black/5 bg-white p-5 shadow-sm md:p-7">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <button type="button" onClick={toggle} className="flex min-w-0 items-start gap-3 text-left" aria-expanded={open}>
+          <span className={`mt-1.5 h-8 w-1 shrink-0 rounded-full ${accent}`} />
+          <h2 className="text-xl font-semibold text-ink">{title}</h2>
+          <span className="mt-1.5"><FoldChevron open={open} /></span>
+        </button>
+        <div className="flex items-center gap-2">
+          {open ? (
+            <button
+              type="button"
+              onClick={() => setByPct((v) => !v)}
+              className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${byPct ? "bg-[#3d6f8f] text-white" : "bg-black/[0.04] text-[#3d6f8f] hover:bg-black/[0.08]"}`}
+            >
+              {byPct ? "按进度 ↓" : "按进度"}
+            </button>
+          ) : null}
+          <span className="rounded-full bg-[#f4f8fb] px-3 py-1 text-sm font-semibold text-[#3d6f8f]">{filtered.length}</span>
+        </div>
+      </div>
+      {open ? (
+        <>
+      <label className="mt-4 flex max-w-xs items-center gap-2 rounded-full border border-black/10 bg-[#fafafa] px-3 py-2">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="搜索代码"
+          className="w-full bg-transparent text-sm outline-none placeholder:text-[#8b9198]"
+        />
+      </label>
+      {sorted.length === 0 ? (
+        <p className="mt-6 text-sm text-muted">暂无</p>
+      ) : (
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+          {sorted.map((item) => (
+            <ZoneCard key={`${item.ticker}-${item.label}`} item={item} />
+          ))}
+        </div>
+      )}
+      </>
+      ) : null}
+    </section>
+  );
+}
+
+function FrameGroup({ foldKey, label, items }: { foldKey: string; label: string; items: OpportunityItem[] }) {
+  const [open, toggle] = useFold(foldKey, true);
   if (items.length === 0) return null;
   return (
     <div className="mt-6">
-      <div className="mb-3 flex items-center gap-2">
+      <button type="button" onClick={toggle} className="mb-3 flex items-center gap-2" aria-expanded={open}>
         <span className="h-1.5 w-1.5 rounded-full bg-[#3d6f8f]" />
-        <p className="text-sm font-semibold text-[#3d6f8f]">{frame}</p>
+        <p className="text-sm font-semibold text-[#3d6f8f]">{label}</p>
         <span className="text-xs text-[#8b9198]">{items.length}</span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-        {items.map((item) => (
-          <MiniCard key={`${item.ticker}-${item.label}-${item.on}`} item={item} />
-        ))}
-      </div>
+        <FoldChevron open={open} />
+      </button>
+      {open ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          {items.map((item) => (
+            <MiniCard key={`${item.ticker}-${item.label}-${item.on}`} item={item} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -118,44 +323,99 @@ function Board({
   const live = items.filter((item) => !/失效|击破/.test(`${item.label} ${item.notes.join(" ")}`));
   const daily = live.filter((item) => item.frame === "日K");
   const weekly = live.filter((item) => item.frame === "周K");
+  const [open, toggle] = useFold(title, false);
   return (
     <section className="rounded-3xl border border-black/5 bg-white p-5 shadow-sm md:p-7">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
+        <button type="button" onClick={toggle} className="flex min-w-0 items-start gap-3 text-left" aria-expanded={open}>
           <span className={`mt-1.5 h-8 w-1 shrink-0 rounded-full ${accent}`} />
           <div>
-            <h2 className="text-xl font-semibold text-ink">{title}</h2>
+            <span className="flex items-center gap-2">
+              <h2 className="text-xl font-semibold text-ink">{title}</h2>
+              <FoldChevron open={open} />
+            </span>
             <p className="mt-1 text-sm text-[#5c7d90]">{note}</p>
           </div>
-        </div>
+        </button>
         <span className="rounded-full bg-[#f4f8fb] px-3 py-1 text-sm font-semibold text-[#3d6f8f]">{live.length}</span>
       </div>
-      {live.length === 0 ? (
-        <p className="mt-6 text-sm text-muted">{empty}</p>
-      ) : (
-        <>
-          <FrameGroup frame="日K" items={daily} />
-          <FrameGroup frame="周K" items={weekly} />
-        </>
-      )}
+      {open ? (
+        live.length === 0 ? (
+          <p className="mt-6 text-sm text-muted">{empty}</p>
+        ) : (
+          <>
+            <FrameGroup foldKey={`${title}-日K`} label="日K" items={daily} />
+            <FrameGroup foldKey={`${title}-周K`} label="周K" items={weekly} />
+          </>
+        )
+      ) : null}
     </section>
   );
 }
 
 function OpportunityPage() {
+  const pendingScroll = useRef<number | null>(null);
   const [board, setBoard] = useState<OpportunityBoard | null>(null);
   const [failed, setFailed] = useState(false);
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const [foldsReady, setFoldsReady] = useState(false);
   const [query, setQuery] = useState("");
   const [frame, setFrame] = useState<"全部" | "日K" | "周K">("全部");
   const [pattern, setPattern] = useState("全部");
+
+  useLayoutEffect(() => {
+    const saved = sessionStorage.getItem("mt-opp-scroll");
+    if (saved) {
+      const y = Number(saved);
+      if (Number.isFinite(y) && y > 0) pendingScroll.current = y;
+      sessionStorage.removeItem("mt-opp-scroll");
+    }
+    const cached = readBoard();
+    if (cached) setBoard(cached);
+  }, []);
+
+  useLayoutEffect(() => {
+    const y = pendingScroll.current;
+    if (y == null || !board) return;
+    pendingScroll.current = null;
+    window.scrollTo(0, y);
+  }, [board]);
+
+  useEffect(() => {
+    let alive = true;
+    loadFolds()
+      .then((saved) => {
+        if (!alive) return;
+        setFolds((prev) => ({ ...saved, ...prev }));
+        setFoldsReady(true);
+      })
+      .catch(() => {
+        if (alive) setFoldsReady(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const toggleFold = (key: string, fallback: boolean) => {
+    setFolds((prev) => {
+      const current = Object.prototype.hasOwnProperty.call(prev, key) ? prev[key] : fallback;
+      const next = !current;
+      void saveFold({ data: { key, open: next } }).catch(() => undefined);
+      return { ...prev, [key]: next };
+    });
+  };
+
   useEffect(() => {
     let alive = true;
     listOpportunities()
       .then((next) => {
-        if (alive) setBoard(next);
+        if (!alive) return;
+        writeBoard(next);
+        setBoard(next);
       })
       .catch(() => {
-        if (alive) setFailed(true);
+        if (alive && !memoryBoard) setFailed(true);
       });
     return () => {
       alive = false;
@@ -181,6 +441,7 @@ function OpportunityPage() {
   ).sort();
 
   return (
+    <FoldCtx.Provider value={{ folds, ready: foldsReady, toggle: toggleFold }}>
     <RequireAccess>
       <main className="min-h-screen bg-[#f4f3ef]">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-5 md:py-10">
@@ -189,7 +450,7 @@ function OpportunityPage() {
             <h1 className="font-latin text-4xl font-medium tracking-[0.04em] text-ink">Opportunity</h1>
             <p className="mt-2 text-sm text-[#5c7d90]">止跌形态和结构见底只作观察，不构成交易意见。</p>
           </div>
-          {board ? (
+          {board && foldsReady ? (
             <div className="flex gap-4 text-sm">
               <span className="text-[#5c7d90]">强烈 <strong className="text-ink">{strong.length}</strong></span>
               <span className="text-[#5c7d90]">观察 <strong className="text-ink">{watch.length}</strong></span>
@@ -246,7 +507,7 @@ function OpportunityPage() {
         </div>
         {failed ? <p className="mt-8 text-sm text-bad">暂时读不到机会列表</p> : null}
         {!board && !failed ? <p className="mt-8 text-sm text-muted">正在汇总…</p> : null}
-        {board ? (
+        {board && foldsReady ? (
           <div className="mt-8 flex flex-col gap-6">
             {needle && matched === 0 ? <p className="text-sm text-muted">无观察结果，敬请期待</p> : null}
             <Board
@@ -273,7 +534,15 @@ function OpportunityPage() {
           </div>
         ) : null}
         </div>
+        {board && foldsReady ? (
+          <div className="mt-8 space-y-8">
+            <ZoneBoard title="强压力区中的票" items={board.strongPressure} accent="bg-[#c41e16]" />
+            <ZoneBoard title="强支撑区中的票" items={board.strongSupport} accent="bg-[#1d7a45]" />
+            <ZoneBoard title="股票异动" items={board.anomalies} accent="bg-[#d97706]" />
+          </div>
+        ) : null}
       </main>
     </RequireAccess>
+    </FoldCtx.Provider>
   );
 }

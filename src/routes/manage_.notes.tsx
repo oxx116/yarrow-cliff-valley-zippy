@@ -103,7 +103,10 @@ function ManageNotesPage() {
     try {
       const response = await fetch("/api/notes/image", { method: "POST", body: form });
       const result = (await response.json()) as { url?: string; error?: string };
-      if (!result.url) return;
+      if (!result.url) {
+        setMessage(result.error || "图片上传失败");
+        return;
+      }
       editorRef.current?.focus();
       document.execCommand("insertHTML", false, `<img src="${result.url}" style="max-width:100%;border-radius:8px;margin:8px 0" />`);
       syncFromEditor();

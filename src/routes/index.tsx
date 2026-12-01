@@ -7,11 +7,11 @@ import { WelcomeSplash } from "@/components/welcome-splash";
 import { ZoneChain } from "@/components/zones";
 import { useShortcutLabel } from "@/components/command-search";
 import { firstArrival, noteStockClick } from "@/lib/access";
-import { btcQuote, indexQuote, oilQuote, type BtcQuote } from "@/lib/btc";
+import { btcQuote, indexQuote, oilQuote, indicesQuote, cnnFearGreed, type BtcQuote } from "@/lib/btc";
 import { currentZoneLabel, etDateLabel, isRightBreak, listedBoard, parseBrief, parseValueBand, rightBreakZone, usEasternStamp, type WatchState } from "@/lib/brief";
 import { ThreeCandleCard } from "@/components/three-candle";
 import { getBoardSparks, getYahooFacts, type YahooFacts } from "@/lib/yahoo";
-import { listHome, type BreakoutExit, type Level, type WatchMove } from "@/lib/levels";
+import { getLevel, listHome, type BreakoutExit, type Level, type WatchMove } from "@/lib/levels";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -32,13 +32,8 @@ function FearGreed() {
     let alive = true;
     const load = async () => {
       try {
-        const response = await fetch("https://raw.githubusercontent.com/chirag127/fear-greed-index-api/main/data/latest.json");
-        const json = await response.json();
-        const fg = json.headline?.["cnn-fng"];
-        if (alive && fg?.value) {
-          const labels: Record<string, string> = { "Extreme Fear": "extreme fear", "Fear": "fear", "Neutral": "neutral", "Greed": "greed", "Extreme Greed": "extreme greed" };
-          setData({ score: Math.round(fg.value), rating: labels[fg.zone?.label] ?? "neutral", prev: Math.round(fg.previous ?? fg.value) });
-        }
+        const result = await cnnFearGreed();
+        if (alive && result) setData(result);
       } catch {
         /* ignore */
       }
@@ -52,7 +47,7 @@ function FearGreed() {
     load();
     const id = setInterval(() => {
       if (isTradingDay()) load();
-    }, 60 * 60 * 1000);
+    }, 5 * 60 * 1000);
     return () => {
       alive = false;
       clearInterval(id);
@@ -118,7 +113,7 @@ function FearGreed() {
       </div>
       <div className="relative min-w-0 flex-1">
         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/75">Fear & Greed</p>
-        <p className="mt-0.5 truncate text-base font-bold text-white">{labels[data.rating] ?? data.rating}</p>
+        <p className="mt-0.5 text-sm font-bold text-white">{labels[data.rating] ?? data.rating}</p>
         <p className="mt-1 text-xs tabular-nums text-white/80">
           昨日 {data.prev}
           <span className="ml-1.5 font-semibold text-white">
@@ -144,6 +139,82 @@ function WtiCard() {
 
 function DxyCard() {
   return <LiveCard kind="dxy" />;
+}
+
+function IndicesCard() {
+  const [data, setData] = useState<{ name: string; price: number; change: number; session: string }[] | null>(null);
+  const [pair, setPair] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const results = await indicesQuote();
+        if (alive && results.length > 0) setData(results);
+      } catch {
+        // keep last good data
+      }
+    };
+    load();
+    const id = setInterval(load, 2000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!data || data.length < 4) return;
+    const id = setInterval(() => setPair((p) => (p + 1) % 2), 5000);
+    return () => clearInterval(id);
+  }, [data]);
+
+  if (!data || data.length === 0) {
+    return <div className="h-[116px] animate-pulse rounded-3xl bg-gradient-to-br from-[#f0fdf4] to-[#dcfce7]" />;
+  }
+
+  const shown = data.slice(pair * 2, pair * 2 + 2);
+
+  const anyDown = shown.some((item) => item.change < 0);
+  const bg = anyDown
+    ? "border-[#ef4444]/20 bg-gradient-to-br from-[#fef2f2] via-white to-[#fee2e2]"
+    : "border-[#22c55e]/20 bg-gradient-to-br from-[#f0fdf4] via-white to-[#dcfce7]";
+  const accent = anyDown ? "text-[#991b1b]" : "text-[#166534]";
+  const badgeBg = anyDown ? "bg-[#ef4444]/15 text-[#991b1b]" : "bg-[#22c55e]/15 text-[#166534]";
+  const iconColor = anyDown ? "text-[#ef4444]/15" : "text-[#22c55e]/15";
+
+  return (
+    <div className={`relative flex h-[116px] flex-col justify-between overflow-hidden rounded-3xl border px-4 py-3 card-shadow board-lift ${bg}`}>
+      <svg className={`absolute right-2 top-2 size-12 ${iconColor}`} viewBox="0 0 24 24" fill="currentColor">
+        <path d="M3 13h2v8H3zm4-6h2v14H7zm4-4h2v18h-2zm4 8h2v10h-2zm4-6h2v16h-2z" />
+      </svg>
+      <div className="relative flex items-center justify-between">
+        <span className={`text-sm font-bold tracking-wide ${accent}`}>指数</span>
+        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeBg}`}>YAHOO</span>
+      </div>
+      <div className="relative flex flex-col gap-1">
+        {shown.map((item) => {
+          const up = item.change > 0;
+          const tone = up ? "text-[#008f4c]" : "text-bad";
+          const changeBg = up ? "bg-[#e7f6ee] text-[#008f4c]" : "bg-[#fdecec] text-bad";
+          return (
+            <div key={item.name} className="flex items-center justify-between">
+              <span className={`flex items-center gap-1 text-xs font-medium ${accent}`}>
+                {item.name}
+                <span className="rounded bg-black/5 px-1 py-0.5 text-[9px] opacity-70">{item.session}</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <span className={`text-lg font-bold tabular-nums ${tone}`}>{item.price.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${changeBg}`}>
+                  {up ? "+" : ""}{item.change.toFixed(2)}%
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function AssetWatermark({ kind }: { kind: keyof typeof liveStyle }) {
@@ -318,6 +389,15 @@ function SearchGlass({ color = false }: { color?: boolean }) {
 
 function initialQuery() {
   if (typeof window === "undefined") return "";
+  try {
+    const staged = sessionStorage.getItem("mt-open-ticker");
+    if (staged) {
+      sessionStorage.removeItem("mt-open-ticker");
+      return staged.trim();
+    }
+  } catch {
+    /* ignore */
+  }
   return new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
 }
 
@@ -358,6 +438,15 @@ function Home() {
 
   useEffect(() => {
     let alive = true;
+    const q = initialQuery();
+    if (q) {
+      getLevel({ data: { ticker: q } })
+        .then((level) => {
+          if (!alive || !level) return;
+          setRows([level]);
+        })
+        .catch(() => undefined);
+    }
     listHome()
       .then((next) => {
         if (!alive) return;
@@ -409,13 +498,57 @@ function Home() {
     if (!shown?.ticker) return;
     void noteStockClick({ data: { ticker: shown.ticker } }).catch(() => undefined);
     window.dispatchEvent(new CustomEvent("app-stock", { detail: shown.ticker }));
+    const url = `/?q=${encodeURIComponent(shown.ticker)}`;
+    if (window.location.search !== `?q=${encodeURIComponent(shown.ticker)}`) {
+      if (!sessionStorage.getItem("mt-home-scroll")) {
+        sessionStorage.setItem("mt-home-scroll", String(window.scrollY));
+      }
+      window.history.pushState({ q: shown.ticker }, "", url);
+    }
     return () => {
       window.dispatchEvent(new CustomEvent("app-stock", { detail: "" }));
     };
   }, [shown?.ticker]);
 
+  useEffect(() => {
+    const onPop = () => {
+      const q = new URLSearchParams(window.location.search).get("q") ?? "";
+      setQuery(q);
+      setSubmitted(q);
+      if (!q) {
+        const saved = sessionStorage.getItem("mt-home-scroll");
+        if (saved) {
+          const y = Number(saved);
+          if (Number.isFinite(y) && y > 0) {
+            requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
+          }
+          sessionStorage.removeItem("mt-home-scroll");
+        }
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    if (shown) return;
+    const saved = sessionStorage.getItem("mt-home-scroll");
+    if (!saved) return;
+    const y = Number(saved);
+    if (!Number.isFinite(y) || y <= 0) return;
+    sessionStorage.removeItem("mt-home-scroll");
+    requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
+  }, [shown]);
+
+  function openStock(ticker: string) {
+    sessionStorage.setItem("mt-home-scroll", String(window.scrollY));
+    setQuery(ticker);
+    setSubmitted(ticker);
+  }
+
   function search(event: FormEvent) {
     event.preventDefault();
+    sessionStorage.setItem("mt-home-scroll", String(window.scrollY));
     const wave = glassWave.current + 1;
     glassWave.current = wave;
     setSpark(wave);
@@ -499,12 +632,13 @@ function Home() {
             {needle && rows && !shown ? <p className="mt-6 text-sm text-ink">无观察结果，敬请期待</p> : null}
           </section>
           {needle || (focus && focus !== "持仓") ? null : (
-            <div className="mx-auto mt-8 grid max-w-6xl grid-cols-2 gap-4 lg:grid-cols-5">
+            <div className="mx-auto mt-8 grid max-w-7xl grid-cols-2 gap-3 lg:grid-cols-6 lg:gap-4">
               <FearGreed />
               <BtcCard />
               <VixCard />
               <WtiCard />
               <DxyCard />
+              <IndicesCard />
             </div>
           )}
         </div>
@@ -514,9 +648,13 @@ function Home() {
           <StockView
             level={shown}
             onBack={() => {
-              setQuery("");
-              setSubmitted("");
-              if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
+              if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                setQuery("");
+                setSubmitted("");
+                if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
+              }
             }}
           />
         ) : null}
@@ -526,10 +664,7 @@ function Home() {
             moves={moves}
             open
             onToggle={() => setFocus(null)}
-            onOpen={(ticker) => {
-              setQuery(ticker);
-              setSubmitted(ticker);
-            }}
+            onOpen={(ticker) => openStock(ticker)}
           />
         ) : focus && focus !== "持仓" ? (
           <Board
@@ -539,10 +674,7 @@ function Home() {
             sparks={sparks}
             open
             onToggle={() => setFocus(null)}
-            onOpen={(level) => {
-              setQuery(level.ticker);
-              setSubmitted(level.ticker);
-            }}
+            onOpen={(level) => openStock(level.ticker)}
           />
         ) : (
           <>
@@ -559,10 +691,7 @@ function Home() {
                     setFocus(board.key);
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
-                  onOpen={(level) => {
-                    setQuery(level.ticker);
-                    setSubmitted(level.ticker);
-                  }}
+                  onOpen={(level) => openStock(level.ticker)}
                 />
               ))}
               <Changes
@@ -572,10 +701,7 @@ function Home() {
                   setFocus("变动");
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                onOpen={(ticker) => {
-                  setQuery(ticker);
-                  setSubmitted(ticker);
-                }}
+                onOpen={(ticker) => openStock(ticker)}
               />
             </section>
             <Holdings
@@ -584,10 +710,7 @@ function Home() {
               sparks={sparks}
               open={focus === "持仓"}
               onToggle={() => setFocus(focus === "持仓" ? null : "持仓")}
-              onOpen={(level) => {
-                setQuery(level.ticker);
-                setSubmitted(level.ticker);
-              }}
+              onOpen={(level) => openStock(level.ticker)}
             />
           </>
         )}
@@ -790,6 +913,13 @@ function Board({
           const zone = zoneLine(level);
           const right = rightBreakZone(level.brief);
           const when = etDateLabel(level.closeAt);
+          const close = Number(level.lastClose);
+          const openPrice = Number(level.lastOpen);
+          const priceBar = !Number.isFinite(close) || !Number.isFinite(openPrice) || close === openPrice
+            ? "bg-gray-400"
+            : close > openPrice
+              ? "bg-[#00a650]"
+              : "bg-bad";
           return (
             <button
               key={level.id}
@@ -797,11 +927,11 @@ function Board({
               onClick={() => onOpen(level)}
               className={`relative w-full overflow-hidden rounded-2xl border border-black/[0.04] py-2.5 pr-3.5 pl-4 text-left transition-all hover:bg-white hover:shadow-md ${open ? "bg-white" : "bg-[#f8f9fa]"}`}
             >
-              <span className={`absolute top-2.5 bottom-2.5 left-1.5 w-[3px] rounded-full ${barColor}`} />
+              <span className={`absolute top-2.5 bottom-2.5 left-1.5 w-[3px] rounded-full ${priceBar}`} />
               <span className="flex items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2">
                   <TickerLogo ticker={level.ticker} />
-                  <span className="truncate text-base font-bold tracking-tight text-ink">{level.ticker}</span>
+                  <span className="truncate text-lg font-bold tracking-tight text-ink">{level.ticker}</span>
                 </span>
                 <span className={`shrink-0 text-sm font-bold tabular-nums ${tonePrice}`}>
                   {move.arrow} {level.lastClose || "—"}
@@ -846,7 +976,7 @@ function Changes({
   onOpen: (ticker: string) => void;
 }) {
   const sorted = [...moves].sort((a, b) => b.movedAt.localeCompare(a.movedAt));
-  const preview = sorted.slice(0, 6);
+  const preview = sorted.slice(0, 8);
   const groups: { day: string; items: WatchMove[] }[] = [];
   for (const move of sorted) {
     const day = etDateLabel(move.movedAt) || "—";
@@ -1131,9 +1261,127 @@ function ExitList({ rows, onOpen }: { rows: BreakoutExit[]; onOpen: (level: Leve
 }
 
 function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
+  const [pos, setPos] = useState({ x: 12, y: 0 });
+  const [faded, setFaded] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const pageRef = useRef<HTMLElement>(null);
+  const drag = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const moved = useRef(false);
+  const timer = useRef<number | null>(null);
+  const backRef = useRef(onBack);
+  backRef.current = onBack;
+  const resetFade = () => {
+    setFaded(false);
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setFaded(true), 3000);
+  };
+  const leavingRef = useRef(false);
+  const leave = () => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
+    const el = pageRef.current;
+    if (el) {
+      el.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease";
+      requestAnimationFrame(() => {
+        el.style.transform = "translate3d(22%, 0, 0)";
+        el.style.opacity = "0";
+      });
+    }
+    window.setTimeout(() => backRef.current(), 280);
+  };
+  useEffect(() => {
+    resetFade();
+    return () => { if (timer.current) window.clearTimeout(timer.current); };
+  }, []);
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
   }, [level.ticker]);
+  useEffect(() => {
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    if (!coarse) return;
+    let tracking = false;
+    let startX = 0;
+    let startY = 0;
+    let dx = 0;
+    const onStart = (event: TouchEvent) => {
+      if (leaving || event.touches.length !== 1) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-float]")) return;
+      const touch = event.touches[0];
+      if (touch.clientX > 64) return;
+      tracking = true;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      dx = 0;
+    };
+    const onMove = (event: TouchEvent) => {
+      if (!tracking) return;
+      const touch = event.touches[0];
+      const nextX = touch.clientX - startX;
+      const nextY = touch.clientY - startY;
+      if (Math.abs(nextY) > Math.abs(nextX) && Math.abs(nextY) > 14) {
+        tracking = false;
+        const el = pageRef.current;
+        if (el) {
+          el.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease";
+          el.style.transform = "";
+          el.style.opacity = "";
+        }
+        return;
+      }
+      if (nextX > 0) {
+        event.preventDefault();
+        dx = nextX;
+        const el = pageRef.current;
+        if (el) {
+          el.style.transition = "none";
+          el.style.transform = `translate3d(${Math.min(nextX, 280)}px, 0, 0)`;
+          el.style.opacity = String(Math.max(0.55, 1 - nextX / 480));
+        }
+      }
+    };
+    const onEnd = () => {
+      if (!tracking) return;
+      tracking = false;
+      const el = pageRef.current;
+      if (dx > 72) {
+        leave();
+        return;
+      }
+      if (el) {
+        el.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease";
+        requestAnimationFrame(() => {
+          el.style.transform = "";
+          el.style.opacity = "";
+        });
+      }
+    };
+    window.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onEnd);
+    window.addEventListener("touchcancel", onEnd);
+    return () => {
+      window.removeEventListener("touchstart", onStart);
+      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onEnd);
+      window.removeEventListener("touchcancel", onEnd);
+    };
+  }, [leaving]);
+  const onPointerDown = (e: React.PointerEvent) => {
+    moved.current = false;
+    drag.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
+    resetFade();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!drag.current) return;
+    const dx = e.clientX - drag.current.startX;
+    const dy = e.clientY - drag.current.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 6) moved.current = true;
+    setPos({ x: drag.current.origX + dx, y: drag.current.origY + dy });
+  };
+  const onPointerUp = () => { drag.current = null; };
   const parsed = parseBrief(level.brief);
   const y26 = parseValueBand(level.value2026);
   const y27 = parseValueBand(level.value2027);
@@ -1158,14 +1406,43 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
     };
   }, [level.ticker]);
   return (
-    <section className="mx-auto max-w-6xl pt-6">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1 rounded-full border border-black/[0.06] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3d6f8f] shadow-xs transition-colors hover:bg-[#f6f8fb]"
+    <section ref={pageRef} className={`mx-auto max-w-6xl pt-6 ${leaving ? "pointer-events-none" : ""}`}>
+      <div
+        data-float
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        className={`fixed z-50 transition-opacity duration-700 hover:opacity-100 ${faded ? "opacity-10" : "opacity-100"}`}
+        style={{ left: pos.x, top: `calc(50% + ${pos.y}px)`, transform: "translateY(-50%)" }}
       >
-        ← 返回首页
-      </button>
+        <button
+          type="button"
+          aria-label="回到顶部"
+          onClick={() => {
+            if (moved.current) return;
+            resetFade();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          className="absolute bottom-[calc(100%+10px)] grid size-10 place-items-center rounded-full border border-black/10 bg-white/90 text-[#3d6f8f] shadow-md backdrop-blur active:scale-95"
+        >
+          <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M6 14l6-6 6 6" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (moved.current) return;
+            leave();
+          }}
+          aria-label="返回上一层"
+          className="grid size-10 place-items-center rounded-full border border-black/10 bg-white/90 text-[#3d6f8f] shadow-md backdrop-blur active:scale-95"
+        >
+          <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+      </div>
 
       <header className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-black/[0.06] bg-white px-5 py-4 card-shadow-lg sm:px-6">
         <div className="flex min-w-0 items-center gap-3.5">
