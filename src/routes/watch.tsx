@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { listWatch, removeWatch, type WatchItem } from "@/lib/access";
+import { readSearchParam, replaceUrlSearch, saveScrollPositionForKey, useScrollRestore } from "@/lib/scroll-restoration";
 import { RequireAccess } from "@/components/require-access";
 import { TickerLogo } from "@/components/ticker-logo";
 import { refreshWatch } from "@/components/watch-mark";
@@ -8,6 +9,8 @@ import { refreshWatch } from "@/components/watch-mark";
 export const Route = createFileRoute("/watch")({ component: WatchPage });
 
 type SortKey = "recent" | "change" | "ticker";
+
+let cachedWatch: WatchItem[] | null = null;
 
 function money(raw: string) {
   const value = Number(raw);
@@ -63,13 +66,27 @@ function WatchRemoveButton({ ticker, onGone }: { ticker: string; onGone: () => v
 }
 
 function WatchPage() {
-  const [rows, setRows] = useState<WatchItem[] | null>(null);
-  const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<SortKey>("recent");
+  const router = useRouter();
+  const [rows, setRows] = useState<WatchItem[] | null>(() => cachedWatch);
+  const [query, setQuery] = useState(() => readSearchParam("q"));
+  const [sortBy, setSortBy] = useState<SortKey>(() => {
+    const raw = readSearchParam("sort");
+    return raw === "change" || raw === "ticker" ? raw : "recent";
+  });
+
+  useScrollRestore(rows !== null);
+
+  useEffect(() => {
+    replaceUrlSearch({
+      q: query.trim() || null,
+      sort: sortBy !== "recent" ? sortBy : null,
+    });
+  }, [query, sortBy]);
 
   function load() {
     return listWatch()
       .then((next) => {
+        cachedWatch = next;
         setRows(next);
         refreshWatch();
       })
@@ -262,6 +279,13 @@ function WatchPage() {
                   <li key={item.ticker}>
                     <a
                       href={`/?q=${encodeURIComponent(item.ticker)}&from=watch`}
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                        event.preventDefault();
+                        saveScrollPositionForKey();
+                        sessionStorage.setItem("mt-open-ticker", item.ticker);
+                        router.history.push(`/?q=${encodeURIComponent(item.ticker)}&from=watch`);
+                      }}
                       className="group flex h-full flex-col justify-between rounded-2xl border border-[#E6E1D6] bg-white px-4 py-3.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#D97757]/55 hover:shadow-[0_10px_24px_rgba(20,20,19,0.06)]"
                     >
                       {/* Top: Identity + Remove */}

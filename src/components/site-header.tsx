@@ -4,6 +4,7 @@ import { signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { clearSignedOutLocal } from "@/lib/auth/signed-out";
 import { loadBrief } from "@/lib/access";
+import { markFreshNavigation } from "@/lib/scroll-restoration";
 import { ProviderMark } from "@/components/provider-mark";
 import { TickerLogo } from "@/components/ticker-logo";
 
@@ -50,6 +51,7 @@ export function SiteHeader() {
   if (onLogin) return null;
 
   function home() {
+    markFreshNavigation();
     window.dispatchEvent(new Event("app-home"));
     if (path !== "/") void navigate({ to: "/" });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -86,26 +88,26 @@ export function SiteHeader() {
             <button type="button" className={`hidden text-sm font-medium md:inline ${atHome ? "text-ink" : "text-muted"}`} onClick={home}>
               首页
             </button>
-            <Link to="/opportunity" className={`hidden text-sm font-medium md:inline ${path === "/opportunity" ? "text-ink" : "text-muted"}`}>
+            <Link to="/opportunity" onClick={markFreshNavigation} className={`hidden text-sm font-medium md:inline ${path === "/opportunity" ? "text-ink" : "text-muted"}`}>
               Opportunity
             </Link>
-            <Link to="/notes" className={`hidden text-sm font-medium md:inline ${path.startsWith("/notes") ? "text-ink" : "text-muted"}`}>
+            <Link to="/notes" onClick={markFreshNavigation} className={`hidden text-sm font-medium md:inline ${path.startsWith("/notes") ? "text-ink" : "text-muted"}`}>
               Lei Notes
             </Link>
           </div>
           <div className="hidden items-center gap-5 md:flex">
-            <Link to="/watch" className={`text-sm font-medium ${path === "/watch" ? "text-ink" : "text-muted"}`}>
+            <Link to="/watch" onClick={markFreshNavigation} className={`text-sm font-medium ${path === "/watch" ? "text-ink" : "text-muted"}`}>
               我的自选
             </Link>
             {admin ? (
               <>
-                <Link to="/manage" className={`text-sm font-medium ${path === "/manage" ? "text-ink" : "text-muted"}`}>
+                <Link to="/manage" onClick={markFreshNavigation} className={`text-sm font-medium ${path === "/manage" ? "text-ink" : "text-muted"}`}>
                   更新位置
                 </Link>
-                <Link to="/manage/notes" className={`text-sm font-medium ${path === "/manage/notes" ? "text-ink" : "text-muted"}`}>
+                <Link to="/manage/notes" onClick={markFreshNavigation} className={`text-sm font-medium ${path === "/manage/notes" ? "text-ink" : "text-muted"}`}>
                   笔记管理
                 </Link>
-                <Link to="/users" className={`text-sm font-medium ${path === "/users" ? "text-ink" : "text-muted"}`}>
+                <Link to="/users" onClick={markFreshNavigation} className={`text-sm font-medium ${path === "/users" ? "text-ink" : "text-muted"}`}>
                   用户管理
                 </Link>
               </>
@@ -186,18 +188,21 @@ export function SiteHeader() {
             </button>
             <Link
               to="/opportunity"
+              onClick={markFreshNavigation}
               className={`block rounded-2xl px-3 py-3 text-base ${path === "/opportunity" ? "bg-white text-ink" : "text-ink"}`}
             >
               Opportunity
             </Link>
             <Link
               to="/notes"
+              onClick={markFreshNavigation}
               className={`block rounded-2xl px-3 py-3 text-base ${path.startsWith("/notes") ? "bg-white text-ink" : "text-ink"}`}
             >
               Lei Notes
             </Link>
             <Link
               to="/watch"
+              onClick={markFreshNavigation}
               className={`block rounded-2xl px-3 py-3 text-base ${path === "/watch" ? "bg-white text-ink" : "text-ink"}`}
             >
               我的自选
@@ -206,18 +211,21 @@ export function SiteHeader() {
               <>
                 <Link
                   to="/manage"
+                  onClick={markFreshNavigation}
                   className={`block rounded-2xl px-3 py-3 text-base ${path === "/manage" ? "bg-white text-ink" : "text-ink"}`}
                 >
                   更新位置
                 </Link>
                 <Link
                   to="/manage/notes"
+                  onClick={markFreshNavigation}
                   className={`block rounded-2xl px-3 py-3 text-base ${path === "/manage/notes" ? "bg-white text-ink" : "text-ink"}`}
                 >
                   笔记管理
                 </Link>
                 <Link
                   to="/users"
+                  onClick={markFreshNavigation}
                   className={`block rounded-2xl px-3 py-3 text-base ${path === "/users" ? "bg-white text-ink" : "text-ink"}`}
                 >
                   用户管理

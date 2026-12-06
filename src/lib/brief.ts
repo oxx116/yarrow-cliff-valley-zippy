@@ -166,7 +166,10 @@ export function currentZoneLabel(text: string, close: string) {
 
 export function layoutChain(support: Zone[], resistance: Zone[], close: string) {
   const price = Number(close);
-  const tagged = [...resistance.map((zone) => ({ zone })), ...support.map((zone) => ({ zone }))];
+  const tagged = [
+    ...resistance.map((zone) => ({ zone, origin: "压力" as Side })),
+    ...support.map((zone) => ({ zone, origin: "支撑" as Side })),
+  ];
   if (!close.trim() || !Number.isFinite(price)) {
     return {
       above: resistance.map((zone) => ({ ...zone, role: "压力" as Side, current: false })),
@@ -178,11 +181,12 @@ export function layoutChain(support: Zone[], resistance: Zone[], close: string) 
   const above: PlacedZone[] = [];
   const below: PlacedZone[] = [];
   let current: PlacedZone | null = null;
-  for (const { zone } of tagged) {
+  for (const { zone, origin } of tagged) {
     const low = Number(zone.low);
     const high = Number(zone.high);
     const inside = price >= low && price <= high;
-    const placed: PlacedZone = { ...zone, role: price > high ? "支撑" : "压力", current: false };
+    const role: Side = inside ? origin : price > high ? "支撑" : "压力";
+    const placed: PlacedZone = { ...zone, role, current: false };
     if (inside) {
       const tighter = current == null || high - low < Number(current.high) - Number(current.low);
       if (tighter) current = placed;

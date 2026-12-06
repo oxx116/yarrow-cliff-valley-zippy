@@ -1,38 +1,13 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { AuthProvider } from "@/lib/auth/provider";
+import { GlobalScrollRestoration } from "@/lib/scroll-restoration";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { CommandSearch } from "@/components/command-search";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "MetricTrader";
-
-
-function ScrollRestore() {
-  useEffect(() => {
-    const key = "mt-scroll-" + location.pathname + location.search;
-    const saved = sessionStorage.getItem(key);
-    if (saved) {
-      const y = Number(saved);
-      if (Number.isFinite(y) && y > 0) {
-        requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "smooth" }));
-      }
-      sessionStorage.removeItem(key);
-    }
-    const save = () => {
-      const k = "mt-scroll-" + location.pathname + location.search;
-      sessionStorage.setItem(k, String(window.scrollY));
-    };
-    window.addEventListener("beforeunload", save);
-    document.addEventListener("click", (e) => {
-      const a = (e.target as HTMLElement).closest("a");
-      if (a && a.href && !a.href.startsWith("#")) save();
-    }, true);
-    return () => window.removeEventListener("beforeunload", save);
-  }, []);
-  return null;
-}
 
 function DropCachedPage() {
   useEffect(() => {
@@ -100,7 +75,7 @@ export const Route = createRootRoute({
       <body>
         <PreviewHostBridge />
         <DropCachedPage />
-      <ScrollRestore />
+        <GlobalScrollRestoration />
         <AuthProvider>
           <SiteHeader />
           <CommandSearch />

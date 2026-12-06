@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
-import { marked } from "marked";
 import { loadBrief } from "@/lib/access";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { renderNoteMarkdownHtml, renderNotePreviewHtml } from "@/lib/note-highlight";
 import { getPost, type Post } from "@/lib/notes";
+import { useSmartBack } from "@/lib/scroll-restoration";
 import { extractPostLinks, SourceLinkButtons, stripUrlsFromHtml } from "@/components/source-link-button";
 
 export const Route = createFileRoute("/notes_/posts/$id")({ component: PostPage });
@@ -24,6 +25,7 @@ function etDate(iso: string) {
 
 function PostPage() {
   const { id } = useParams({ from: "/notes_/posts/$id" });
+  const goBack = useSmartBack("/notes?tab=posts");
   const { user, isPending } = useCurrentUserState();
   const [post, setPost] = useState<Post | null | undefined>(undefined);
   const [error, setError] = useState("");
@@ -54,21 +56,26 @@ function PostPage() {
   }
   if (!user) return <RedirectToSignIn />;
 
-  const parsedPost = post ? stripUrlsFromHtml(marked.parse(post.body, { async: false }) as string) : null;
+  const parsedPost = post ? stripUrlsFromHtml(renderNoteMarkdownHtml(post.body)) : null;
   const parsedQuote = post?.quote ? extractPostLinks(post.quote.body) : null;
+  const quoteHtml =
+    post?.quote && parsedQuote?.cleanText
+      ? renderNotePreviewHtml(post.quote.body, { maxChars: 240, stripUrls: true })
+      : "";
 
   return (
     <main className="min-h-[calc(100vh-8rem)] bg-[#FAF9F5]">
       <div className="mx-auto max-w-3xl px-5 py-10 md:py-14">
-        <Link
-          to="/notes"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6B665C] transition-colors hover:border-[#D97757]/55 hover:text-[#C6613F]"
+        <button
+          type="button"
+          onClick={goBack}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E4DD] bg-[#FAF9F6] px-3.5 py-1.5 text-xs font-medium text-[#6B665C] outline-none transition-colors hover:border-[#15803D]/45 hover:text-[#141413] focus:outline-none"
         >
           <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
             <path d="M13 8H3M7 4l-4 4 4 4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           返回 Lei Notes
-        </Link>
+        </button>
         {error ? <p className="mt-6 text-sm text-bad">{error}</p> : null}
         {post === undefined ? (
           <div className="mt-8 h-64 animate-pulse rounded-2xl border border-[#E6E1D6] bg-white/80" />
@@ -91,8 +98,7 @@ function PostPage() {
               </div>
               {parsedPost?.cleanHtml ? (
                 <div
-                  className="note-md mt-5 text-base text-[#2C2A27] [&_a]:text-[#C6613F] [&_a]:underline [&_img]:cursor-zoom-in"
-                  style={{ lineHeight: 1.85 }}
+                  className="note-md mt-5 text-[#2C2A27] [&_a]:text-[#C6613F] [&_a]:underline [&_img]:cursor-zoom-in"
                   dangerouslySetInnerHTML={{ __html: parsedPost.cleanHtml }}
                 />
               ) : null}
@@ -104,8 +110,11 @@ function PostPage() {
                   className="mt-5 block rounded-xl border border-[#E6E1D6] bg-[#FAF9F5] px-4 py-3.5 transition-colors hover:border-[#D97757]/55"
                 >
                   <p className="text-xs text-[#8A8377]">{etDate(post.quote.publishedAt)}</p>
-                  {parsedQuote.cleanText ? (
-                    <p className="mt-1.5 text-sm leading-6 text-[#141413]">{parsedQuote.cleanText}</p>
+                  {quoteHtml ? (
+                    <div
+                      className="mt-1.5 text-sm leading-6 text-[#141413] [&_strong]:font-semibold"
+                      dangerouslySetInnerHTML={{ __html: quoteHtml }}
+                    />
                   ) : null}
                   <SourceLinkButtons urls={parsedQuote.urls} compact />
                 </Link>

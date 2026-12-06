@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { RequireAccess } from "@/components/require-access";
 import { TickerLogo } from "@/components/ticker-logo";
 import { listOpportunities, loadFolds, saveFold, type OpportunityBoard, type OpportunityItem } from "@/lib/opportunity";
 import { parseBrief } from "@/lib/brief";
+import { readSearchParam, replaceUrlSearch, saveScrollPositionForKey, useScrollRestore } from "@/lib/scroll-restoration";
 
 export const Route = createFileRoute("/opportunity")({ component: OpportunityPage });
 
@@ -82,7 +83,7 @@ function StockLink({ ticker, className, children }: { ticker: string; className:
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
         event.preventDefault();
-        sessionStorage.setItem("mt-opp-scroll", String(window.scrollY));
+        saveScrollPositionForKey();
         sessionStorage.setItem("mt-open-ticker", ticker);
         router.history.push(href);
       }}
@@ -354,32 +355,31 @@ function Board({
 }
 
 function OpportunityPage() {
-  const pendingScroll = useRef<number | null>(null);
-  const [board, setBoard] = useState<OpportunityBoard | null>(null);
+  const [board, setBoard] = useState<OpportunityBoard | null>(() => memoryBoard);
   const [failed, setFailed] = useState(false);
   const [folds, setFolds] = useState<Record<string, boolean>>({});
   const [foldsReady, setFoldsReady] = useState(false);
-  const [query, setQuery] = useState("");
-  const [frame, setFrame] = useState<"全部" | "日K" | "周K">("全部");
-  const [pattern, setPattern] = useState("全部");
+  const [query, setQuery] = useState(() => readSearchParam("q"));
+  const [frame, setFrame] = useState<"全部" | "日K" | "周K">(() => {
+    const raw = readSearchParam("frame");
+    return raw === "日K" || raw === "周K" ? raw : "全部";
+  });
+  const [pattern, setPattern] = useState(() => readSearchParam("pattern") || "全部");
+
+  useScrollRestore(Boolean(board && foldsReady));
+
+  useEffect(() => {
+    replaceUrlSearch({
+      q: query.trim() || null,
+      frame: frame !== "全部" ? frame : null,
+      pattern: pattern !== "全部" ? pattern : null,
+    });
+  }, [query, frame, pattern]);
 
   useLayoutEffect(() => {
-    const saved = sessionStorage.getItem("mt-opp-scroll");
-    if (saved) {
-      const y = Number(saved);
-      if (Number.isFinite(y) && y > 0) pendingScroll.current = y;
-      sessionStorage.removeItem("mt-opp-scroll");
-    }
     const cached = readBoard();
     if (cached) setBoard(cached);
   }, []);
-
-  useLayoutEffect(() => {
-    const y = pendingScroll.current;
-    if (y == null || !board) return;
-    pendingScroll.current = null;
-    window.scrollTo(0, y);
-  }, [board]);
 
   useEffect(() => {
     let alive = true;

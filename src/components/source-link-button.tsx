@@ -90,6 +90,33 @@ function SiteLogo({ url }: { url: string }) {
   }
 }
 
+export function CompactSourceLinkPills({ urls }: { urls: string[] }) {
+  if (urls.length === 0) return null;
+
+  const stop = (event: MouseEvent) => {
+    event.stopPropagation();
+  };
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      {urls.map((url) => (
+        <a
+          key={url}
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          onClick={stop}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E4DD] bg-[#F4F3EF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] no-underline transition-colors hover:border-[#15803D]/50 hover:bg-[#ECFDF5]/60 hover:text-[#141413]"
+        >
+          <SiteLogo url={url} />
+          <span>原文</span>
+          <span className="text-[10px] opacity-70" aria-hidden="true">↗</span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
 export function SourceLinkButtons({ urls, compact = false }: { urls: string[]; compact?: boolean }) {
   if (urls.length === 0) return null;
 

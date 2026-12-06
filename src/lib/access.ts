@@ -130,6 +130,7 @@ async function ensureStockClicks(sql: Awaited<ReturnType<typeof sqlClient>>) {
 }
 
 export type StockClick = { ticker: string; hits: number };
+export type GlobalStockStat = { ticker: string; users: number; hits: number };
 
 export const noteStockClick = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -176,6 +177,26 @@ export const listStockClicks = createServerFn({ method: "GET" })
     return rows.map((row) => ({ ticker: row.ticker, hits: Number(row.hits) }));
   });
 
+export const listGlobalStockClicks = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }): Promise<GlobalStockStat[]> => {
+    const sql = await requireAdminSql(context.userId);
+    await ensureStockClicks(sql);
+    const rows = await sql<{ ticker: string; users: number; hits: number }>`
+      select ticker,
+             count(distinct user_id)::int as users,
+             coalesce(sum(hits), 0)::int as hits
+      from stock_clicks
+      group by ticker
+      order by count(distinct user_id) desc, sum(hits) desc, ticker asc
+    `;
+    return rows.map((row) => ({
+      ticker: row.ticker,
+      users: Number(row.users),
+      hits: Number(row.hits),
+    }));
+  });
+
 export const siteAccess = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => accessStatus(context.userId));
@@ -217,12 +238,14 @@ export type Member = {
   isAdmin: boolean;
   hasPassword: boolean;
   via: Array<"google" | "x">;
+  stockCount: number;
 };
 
 export const listMembers = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const sql = await requireAdminSql(context.userId);
+    await ensureStockClicks(sql);
     const rows = await sql<{
       id: string;
       email: string;
@@ -234,6 +257,7 @@ export const listMembers = createServerFn({ method: "GET" })
       is_admin: boolean;
       has_password: boolean;
       providers: string | null;
+      stock_count: number;
     }>`
       select u.id, u.email, u.name,
              to_char(u."createdAt" at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as created_on,
@@ -242,7 +266,8 @@ export const listMembers = createServerFn({ method: "GET" })
              to_char(a.expires_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as expires_on,
              exists(select 1 from admins where user_id = u.id) as is_admin,
              exists(select 1 from "account" where "userId" = u.id and "providerId" = 'credential' and password is not null) as has_password,
-             (select string_agg(distinct "providerId", ',') from "account" where "userId" = u.id) as providers
+             (select string_agg(distinct "providerId", ',') from "account" where "userId" = u.id) as providers,
+             (select count(*)::int from stock_clicks sc where sc.user_id = u.id) as stock_count
       from "user" u
       left join user_access a on a.user_id = u.id
       order by u."createdAt" desc
@@ -258,6 +283,7 @@ export const listMembers = createServerFn({ method: "GET" })
       isAdmin: row.is_admin,
       hasPassword: row.has_password,
       via: providerMarks(row.providers ?? ""),
+      stockCount: Number(row.stock_count ?? 0),
     })) satisfies Member[];
   });
 

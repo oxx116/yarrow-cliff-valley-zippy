@@ -5,6 +5,7 @@ import { TickerLogo } from "@/components/ticker-logo";
 import { WatchMark } from "@/components/watch-mark";
 import { WelcomeSplash } from "@/components/welcome-splash";
 import { ZoneChain } from "@/components/zones";
+import { markBackNavigation } from "@/lib/scroll-restoration";
 import { useShortcutLabel } from "@/components/command-search";
 import { firstArrival, noteStockClick } from "@/lib/access";
 import { btcQuote, indexQuote, oilQuote, indicesQuote, cnnFearGreed, type BtcQuote } from "@/lib/btc";
@@ -649,6 +650,7 @@ function Home() {
             level={shown}
             onBack={() => {
               if (window.history.length > 1) {
+                markBackNavigation();
                 window.history.back();
               } else {
                 setQuery("");
@@ -1292,7 +1294,12 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
   };
   useEffect(() => {
     resetFade();
-    return () => { if (timer.current) window.clearTimeout(timer.current); };
+    const onScroll = () => resetFade();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (timer.current) window.clearTimeout(timer.current);
+    };
   }, []);
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -1412,7 +1419,9 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        className={`fixed z-50 transition-opacity duration-700 hover:opacity-100 ${faded ? "opacity-10" : "opacity-100"}`}
+        className={`fixed z-50 transition-opacity hover:opacity-100 md:hidden ${
+          faded ? "opacity-10 duration-700" : "opacity-100 duration-200"
+        }`}
         style={{ left: pos.x, top: `calc(50% + ${pos.y}px)`, transform: "translateY(-50%)" }}
       >
         <button
@@ -1494,33 +1503,50 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
         </article>
       ) : null}
 
-      <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(19rem,1fr)]">
-        <div className="rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg sm:p-6">
-          <div className="mb-4 flex items-center justify-between border-b border-black/[0.05] pb-3">
+      <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(19rem,1fr)] lg:items-stretch">
+        <div className="flex h-full flex-col rounded-3xl border border-black/[0.06] bg-white p-4 card-shadow-lg sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
             <div className="flex items-center gap-2">
-              <span className="h-4 w-1 rounded-full bg-[#1e3a8a]" />
-              <h2 className="text-sm font-bold tracking-wide text-ink">关键点位与行情结构</h2>
+              <span className="h-4 w-1 rounded-full bg-[#0F172A]" />
+              <h2 className="text-sm font-bold tracking-wide text-[#0F172A]">关键点位与行情结构</h2>
             </div>
-            <span className="text-[11px] text-faint">按最近两档展示</span>
+            <span className="text-[11px] font-medium text-[#64748B]">按最近两档展示</span>
           </div>
           <ZoneChain
             support={parsed.support}
             resistance={parsed.resistance}
             close={level.lastClose}
             open={level.lastOpen}
+            prevClose={facts?.prevClose}
             closeAt={level.closeAt}
             openAt={level.openAt}
             supportAt={level.supportAt}
             resistanceAt={level.resistanceAt}
           />
         </div>
-        <div className="grid gap-4">
+        <div className="flex h-full flex-col gap-4">
           <FactsCard facts={facts} />
-          <ValueCard year="2026 价值交易区间" band={y26} close={level.lastClose} raw={level.value2026} />
-          <ValueCard year="2027 价值交易区间" band={y27} close={level.lastClose} raw={level.value2027} />
+          <CombinedValueCard
+            close={level.lastClose}
+            items={[
+              { year: "2026", band: y26, raw: level.value2026 },
+              { year: "2027", band: y27, raw: level.value2027 },
+            ]}
+          />
         </div>
       </div>
-      <ThreeCandleCard ticker={level.ticker} />
+      <ThreeCandleCard
+        ticker={level.ticker}
+        support={parsed.support}
+        resistance={parsed.resistance}
+        fundamentals={{
+          companyName: level.name,
+          pe: facts?.pe,
+          value2026: level.value2026,
+          value2027: level.value2027,
+          siteComment: level.comment,
+        }}
+      />
     </section>
   );
 }
@@ -1540,7 +1566,7 @@ function FactsCard({ facts }: { facts: YahooFacts | null }) {
   const label = !hasPe ? "" : pe < 15 ? "估值偏低" : pe <= 30 ? "估值中等" : "估值偏高";
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg">
+    <div className="relative overflow-hidden rounded-3xl border border-black/[0.06] bg-white px-5 py-4 card-shadow-lg">
       <span className="absolute top-0 right-6 left-6 h-[3px] rounded-b-full" style={{ background: tone }} />
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-bold tracking-wide text-muted">市盈率 (P/E)</p>
@@ -1550,11 +1576,11 @@ function FactsCard({ facts }: { facts: YahooFacts | null }) {
           </span>
         ) : null}
       </div>
-      <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight leading-none" style={{ color: tone }}>
+      <p className="mt-1.5 text-3xl font-extrabold tabular-nums tracking-tight leading-none" style={{ color: tone }}>
         {facts?.pe || "—"}
       </p>
 
-      <div className="relative mt-4 h-3">
+      <div className="relative mt-3 h-3">
         <div className="absolute inset-x-0 top-1 flex h-1.5 overflow-hidden rounded-full">
           <span className="h-full w-[30%] bg-[#bbf7d0]" />
           <span className="h-full w-[30%] bg-[#fde68a]" />
@@ -1567,19 +1593,19 @@ function FactsCard({ facts }: { facts: YahooFacts | null }) {
           />
         ) : null}
       </div>
-      <div className="mt-1 flex justify-between text-[10px] tabular-nums text-faint">
+      <div className="mt-0.5 flex justify-between text-[10px] tabular-nums text-faint">
         <span>0</span>
         <span>15</span>
         <span>30</span>
         <span>50+</span>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-black/[0.05] pt-3.5">
-        <div className="rounded-xl bg-[#f7f9fc] px-3 py-2">
+      <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-black/[0.05] pt-3">
+        <div className="rounded-xl bg-[#f7f9fc] px-3 py-1.5">
           <p className="text-[11px] text-faint">日内最高</p>
           <p className="mt-0.5 text-sm font-bold tabular-nums text-ink">{facts?.dayHigh || "—"}</p>
         </div>
-        <div className="rounded-xl bg-[#f7f9fc] px-3 py-2">
+        <div className="rounded-xl bg-[#f7f9fc] px-3 py-1.5">
           <p className="text-[11px] text-faint">日内最低</p>
           <p className="mt-0.5 text-sm font-bold tabular-nums text-ink">{facts?.dayLow || "—"}</p>
         </div>
@@ -1588,30 +1614,77 @@ function FactsCard({ facts }: { facts: YahooFacts | null }) {
   );
 }
 
-function ValueCard({
+function CombinedValueCard({
+  close,
+  items,
+}: {
+  close: string;
+  items: Array<{ year: string; band: { low: number; high: number } | null; raw: string }>;
+}) {
+  const price = Number(close);
+  const hasPrice = Boolean(close.trim()) && Number.isFinite(price);
+
+  return (
+    <div className="flex flex-1 flex-col rounded-3xl border border-black/[0.06] bg-white px-5 py-4 card-shadow-lg">
+      <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="h-3.5 w-1 rounded-full bg-[#0F172A]" />
+          <p className="text-sm font-bold tracking-wide text-[#0F172A]">价值交易区间</p>
+        </div>
+        {hasPrice ? (
+          <span className="inline-flex items-baseline gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] tabular-nums text-[#64748B]">
+            现价
+            <strong className="font-bold text-[#0F172A]">${price.toFixed(2)}</strong>
+          </span>
+        ) : null}
+      </div>
+
+      <div className="flex flex-1 flex-col justify-evenly divide-y divide-[#F1F5F9]">
+        {items.map((item) => (
+          <ValueBandRow
+            key={item.year}
+            year={item.year}
+            band={item.band}
+            raw={item.raw}
+            price={price}
+            hasPrice={hasPrice}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ValueBandRow({
   year,
   band,
-  close,
   raw,
+  price,
+  hasPrice,
 }: {
   year: string;
   band: { low: number; high: number } | null;
-  close: string;
   raw: string;
+  price: number;
+  hasPrice: boolean;
 }) {
   if (!band) {
     return (
-      <div className="rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg">
-        <p className="text-base font-bold text-ink">{year}</p>
-        <p className="mt-2 text-sm text-muted">{raw.trim() ? raw : "暂无数据"}</p>
+      <div className="flex items-center justify-between gap-2 py-3 first:pt-2.5 last:pb-0.5">
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[#0F172A]">
+            {year}
+          </span>
+          <span className="text-xs font-medium text-[#64748B]">价值区间</span>
+        </div>
+        <span className="text-xs text-[#94A3B8]">{raw.trim() ? raw : "暂无数据"}</span>
       </div>
     );
   }
+
   const low = Math.round(band.low);
   const high = Math.round(band.high);
   const mid = Math.round((band.low + band.high) / 2);
-  const price = Number(close);
-  const hasPrice = Number.isFinite(price);
   const span = high - low || 1;
   const pct = hasPrice ? Math.min(108, Math.max(-8, ((price - low) / span) * 100)) : 50;
   const clampPct = Math.min(100, Math.max(0, pct));
@@ -1620,71 +1693,70 @@ function ValueCard({
   const outside = hasPrice && (price < low || price > high);
   const vsTone =
     vs == null
-      ? "bg-black/[0.05] text-muted"
+      ? "bg-[#F1F5F9] text-[#475569]"
       : vs > 0
-        ? "bg-[#e7f6ee] text-[#008f4c]"
+        ? "bg-[#ECFDF5] text-[#047857]"
         : vs < 0
-          ? "bg-[#fdecec] text-bad"
-          : "bg-black/[0.05] text-muted";
+          ? "bg-[#FEF2F2] text-[#DC2626]"
+          : "bg-[#F1F5F9] text-[#475569]";
 
   return (
-    <div className="rounded-3xl border border-black/[0.06] bg-white p-5 card-shadow-lg">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <p className="text-base font-bold tracking-tight text-ink">{year}</p>
-          <p className="mt-0.5 text-xs tabular-nums text-faint">
-            合理范围 {low} – {high}
-          </p>
-        </div>
-        {vs != null ? (
-          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ${vsTone}`}>
-            {vs > 0 ? "+" : ""}
-            {vs.toFixed(1)}% vs 中位
+    <div className="py-3 first:pt-2.5 last:pb-0.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-[#0F172A] px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums text-white">
+            {year}
           </span>
-        ) : null}
+          <span className="text-xs font-semibold tabular-nums text-[#334155]">
+            {low} – {high}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {hasPrice ? (
+            outside ? (
+              <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[10.5px] font-semibold leading-none text-[#DC2626]">
+                {price < low ? "低于区间" : "高于区间"}
+              </span>
+            ) : (
+              <span className="text-[10.5px] font-medium tabular-nums text-[#64748B]">
+                分位 {Math.round(clampPct)}%
+              </span>
+            )
+          ) : null}
+          {vs != null ? (
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold leading-none tabular-nums ${vsTone}`}>
+              {vs > 0 ? "+" : ""}
+              {vs.toFixed(1)}% vs 中位
+            </span>
+          ) : null}
+        </div>
       </div>
 
-      <div className="relative mt-5 h-7">
-        <div className="absolute top-2.5 right-0 left-0 h-2 overflow-hidden rounded-full bg-[#eef1f5]">
+      <div className="relative mt-2.5 h-5">
+        <div className="absolute top-1.5 right-0 left-0 h-1.5 overflow-hidden rounded-full bg-[#eef1f5]">
           <div
             className="h-full rounded-full bg-gradient-to-r from-[#bbf7d0] via-[#86efac] to-[#d1fae5]"
             style={{ width: `${clampPct}%` }}
           />
         </div>
         <span
-          className="absolute top-1 h-5 w-[2px] -translate-x-1/2 rounded-full bg-[#8a7a55]"
+          className="absolute top-0.5 h-3.5 w-[2px] -translate-x-1/2 rounded-full bg-[#8a7a55]"
           style={{ left: `${midPct}%` }}
         />
         {hasPrice ? (
           <span
-            className="absolute top-1 size-4.5 -translate-x-1/2 rounded-full border-[2.5px] border-white shadow-md"
-            style={{ left: `${clampPct}%`, background: outside ? "#c41e16" : "#1d1d1f" }}
+            className="absolute top-0.5 size-3.5 -translate-x-1/2 rounded-full border-2 border-white shadow-sm"
+            style={{ left: `${clampPct}%`, background: outside ? "#DC2626" : "#0F172A" }}
           />
         ) : null}
       </div>
 
-      <div className="mt-1 flex justify-between text-[11px] tabular-nums text-faint">
+      <div className="mt-1 flex justify-between text-[10.5px] tabular-nums text-[#64748B]">
         <span>低估 {low}</span>
         <span className="font-semibold text-[#6b5d3e]">中位 {mid}</span>
         <span>高估 {high}</span>
       </div>
-
-      {hasPrice ? (
-        <div className="mt-3.5 flex items-center justify-between gap-2 rounded-xl bg-[#f7f9fc] px-3.5 py-2 text-xs">
-          <span className="text-muted">
-            当前现价 <strong className="ml-1 text-sm font-bold tabular-nums text-ink">${price.toFixed(2)}</strong>
-          </span>
-          {outside ? (
-            <span className="rounded-full bg-[#fdecec] px-2 py-0.5 text-[11px] font-semibold text-bad">
-              {price < low ? "低于区间" : "高于区间"}
-            </span>
-          ) : (
-            <span className="text-[11px] font-medium tabular-nums text-muted">
-              区间分位 {Math.round(clampPct)}%
-            </span>
-          )}
-        </div>
-      ) : null}
     </div>
   );
 }

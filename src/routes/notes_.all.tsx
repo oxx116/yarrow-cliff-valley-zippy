@@ -4,6 +4,7 @@ import { loadBrief } from "@/lib/access";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { listNotes, type Note } from "@/lib/notes";
+import { useScrollRestore, useSmartBack } from "@/lib/scroll-restoration";
 import { cleanNoteTitle } from "@/components/source-link-button";
 
 export const Route = createFileRoute("/notes_/all")({ component: AllNotesPage });
@@ -22,8 +23,11 @@ function etDate(iso: string) {
 }
 
 function AllNotesPage() {
+  const goBack = useSmartBack("/notes");
   const { user, isPending } = useCurrentUserState();
   const [notes, setNotes] = useState<Note[] | null>(null);
+
+  useScrollRestore(notes !== null);
 
   useEffect(() => {
     if (!user) return;
@@ -45,12 +49,13 @@ function AllNotesPage() {
   return (
     <main className="min-h-[calc(100vh-8rem)] bg-[#FAF9F5]">
       <div className="mx-auto max-w-3xl px-5 py-10 md:py-14">
-        <Link
-          to="/notes"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6B665C] transition-colors hover:border-[#D97757]/55 hover:text-[#C6613F]"
+        <button
+          type="button"
+          onClick={goBack}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E4DD] bg-[#FAF9F6] px-3.5 py-1.5 text-xs font-medium text-[#6B665C] outline-none transition-colors hover:border-[#15803D]/45 hover:text-[#141413] focus:outline-none"
         >
           ← 返回 Lei Notes
-        </Link>
+        </button>
         <h1 className="mt-5 font-display text-3xl font-medium text-[#141413] sm:text-4xl">全部笔记</h1>
         <div className="mt-6 space-y-3">
           {[...(notes ?? [])]

@@ -16,6 +16,7 @@ import { Route as NotesRouteImport } from './routes/notes'
 import { Route as OpportunityRouteImport } from './routes/opportunity'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as WatchRouteImport } from './routes/watch'
+import { Route as ApiAiCommentaryRouteImport } from './routes/api/ai-commentary'
 import { Route as ManageExitsRouteImport } from './routes/manage_.exits'
 import { Route as ManageNotesRouteImport } from './routes/manage_.notes'
 import { Route as ManageReturnsRouteImport } from './routes/manage_.returns'
@@ -60,6 +61,11 @@ const UsersRoute = UsersRouteImport.update({
 const WatchRoute = WatchRouteImport.update({
   id: '/watch',
   path: '/watch',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAiCommentaryRoute = ApiAiCommentaryRouteImport.update({
+  id: '/api/ai-commentary',
+  path: '/api/ai-commentary',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManageExitsRoute = ManageExitsRouteImport.update({
@@ -121,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/opportunity': typeof OpportunityRoute
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
+  '/api/ai-commentary': typeof ApiAiCommentaryRoute
   '/manage/exits': typeof ManageExitsRoute
   '/manage/notes': typeof ManageNotesRoute
   '/manage/returns': typeof ManageReturnsRoute
@@ -140,6 +147,7 @@ export interface FileRoutesByTo {
   '/opportunity': typeof OpportunityRoute
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
+  '/api/ai-commentary': typeof ApiAiCommentaryRoute
   '/manage/exits': typeof ManageExitsRoute
   '/manage/notes': typeof ManageNotesRoute
   '/manage/returns': typeof ManageReturnsRoute
@@ -160,6 +168,7 @@ export interface FileRoutesById {
   '/opportunity': typeof OpportunityRoute
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
+  '/api/ai-commentary': typeof ApiAiCommentaryRoute
   '/manage_/exits': typeof ManageExitsRoute
   '/manage_/notes': typeof ManageNotesRoute
   '/manage_/returns': typeof ManageReturnsRoute
@@ -181,6 +190,7 @@ export interface FileRouteTypes {
     | '/opportunity'
     | '/users'
     | '/watch'
+    | '/api/ai-commentary'
     | '/manage/exits'
     | '/manage/notes'
     | '/manage/returns'
@@ -200,6 +210,7 @@ export interface FileRouteTypes {
     | '/opportunity'
     | '/users'
     | '/watch'
+    | '/api/ai-commentary'
     | '/manage/exits'
     | '/manage/notes'
     | '/manage/returns'
@@ -219,6 +230,7 @@ export interface FileRouteTypes {
     | '/opportunity'
     | '/users'
     | '/watch'
+    | '/api/ai-commentary'
     | '/manage_/exits'
     | '/manage_/notes'
     | '/manage_/returns'
@@ -239,6 +251,7 @@ export interface RootRouteChildren {
   OpportunityRoute: typeof OpportunityRoute
   UsersRoute: typeof UsersRoute
   WatchRoute: typeof WatchRoute
+  ApiAiCommentaryRoute: typeof ApiAiCommentaryRoute
   ManageExitsRoute: typeof ManageExitsRoute
   ManageNotesRoute: typeof ManageNotesRoute
   ManageReturnsRoute: typeof ManageReturnsRoute
@@ -300,6 +313,13 @@ declare module '@tanstack/react-router' {
       path: '/watch'
       fullPath: '/watch'
       preLoaderRoute: typeof WatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ai-commentary': {
+      id: '/api/ai-commentary'
+      path: '/api/ai-commentary'
+      fullPath: '/api/ai-commentary'
+      preLoaderRoute: typeof ApiAiCommentaryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manage_/exits': {
@@ -383,6 +403,7 @@ const rootRouteChildren: RootRouteChildren = {
   OpportunityRoute: OpportunityRoute,
   UsersRoute: UsersRoute,
   WatchRoute: WatchRoute,
+  ApiAiCommentaryRoute: ApiAiCommentaryRoute,
   ManageExitsRoute: ManageExitsRoute,
   ManageNotesRoute: ManageNotesRoute,
   ManageReturnsRoute: ManageReturnsRoute,
