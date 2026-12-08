@@ -680,7 +680,7 @@ function Home() {
           />
         ) : (
           <>
-            <section className="mt-8 grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <section className="mt-8 grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-4">
               {boards.map((board) => (
                 <Board
                   key={board.key}
@@ -880,7 +880,7 @@ function Board({
   const topBar = boardInfo?.topBar ?? "bg-[#1d7a45]";
   const barColor = boardInfo?.bar ?? "bg-[#1d7a45]";
   return (
-    <section className={open ? "mt-8" : "relative overflow-hidden rounded-3xl border border-black/[0.05] bg-white p-5 card-shadow-lg board-lift"}>
+    <section className={open ? "mt-8" : "relative flex h-full flex-col overflow-hidden rounded-3xl border border-black/[0.05] bg-white p-5 card-shadow-lg board-lift"}>
       {!open ? <span className={`absolute top-0 right-6 left-6 h-[3px] rounded-b-full ${topBar}`} /> : null}
       <div className="flex items-center justify-between gap-3">
         <div>
@@ -908,7 +908,7 @@ function Board({
           className="mt-5 h-11 w-full max-w-sm rounded-full border border-black/8 bg-white/80 px-4 text-sm outline-none backdrop-blur-sm placeholder:text-faint"
         />
       ) : null}
-      <div className={open ? "mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" : "mt-4 space-y-2"}>
+      <div className={open ? "mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" : "mt-4 flex-1 space-y-2"}>
         {shown.map((level) => {
           const move = moveOf(level);
           const tonePrice = move.up === null ? "text-ink" : move.up ? "text-[#00a650]" : "text-bad";
@@ -956,7 +956,7 @@ function Board({
         ) : null}
       </div>
       {!open && rows.length > 5 ? (
-        <div className="mt-4 text-right">
+        <div className="mt-auto pt-4 text-right">
           <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
             查看全部 →
           </button>
@@ -978,7 +978,7 @@ function Changes({
   onOpen: (ticker: string) => void;
 }) {
   const sorted = [...moves].sort((a, b) => b.movedAt.localeCompare(a.movedAt));
-  const preview = sorted.slice(0, 8);
+  const preview = sorted.slice(0, 7);
   const groups: { day: string; items: WatchMove[] }[] = [];
   for (const move of sorted) {
     const day = etDateLabel(move.movedAt) || "—";
@@ -987,7 +987,7 @@ function Changes({
     else groups.push({ day, items: [move] });
   }
   return (
-    <section className={open ? "mt-8" : "relative overflow-hidden rounded-3xl border border-black/[0.05] bg-white p-5 card-shadow-lg board-lift"}>
+    <section className={open ? "mt-8" : "relative flex h-full flex-col overflow-hidden rounded-3xl border border-black/[0.05] bg-white p-5 card-shadow-lg board-lift"}>
       {!open ? <span className="absolute top-0 right-6 left-6 h-[3px] rounded-b-full bg-[#1e3a8a]" /> : null}
       <div className="flex items-center justify-between gap-3">
         <div>
@@ -1018,36 +1018,38 @@ function Changes({
           {groups.length === 0 ? <p className="py-8 text-center text-sm text-muted">暂无</p> : null}
         </div>
       ) : (
-        <div className="relative mt-4">
-          <span className="absolute top-2 bottom-2 left-[7px] w-px bg-[#d6dee6]" />
-          <span className="absolute top-0 left-[3px] text-[10px] leading-none text-[#1e3a8a]">▲</span>
-          <div className="space-y-1">
-            {preview.map((move) => (
-              <button
-                key={move.id}
-                type="button"
-                onClick={() => onOpen(move.ticker)}
-                className="relative w-full rounded-xl py-2 pr-2 pl-6 text-left transition-all hover:bg-[#f6f8fb]"
-              >
-                <span className="absolute top-4 left-[4px] size-[7px] rounded-full bg-[#1e3a8a] ring-2 ring-white" />
-                <span className="flex items-center gap-2">
-                  <TickerLogo ticker={move.ticker} />
-                  <span className="font-bold text-ink">{move.ticker}</span>
-                </span>
-                <span className="mt-1 block text-xs leading-5 text-muted">
-                  {move.action === "加入" ? "增加到" : "从"}
-                  <span className="mx-0.5 font-bold text-[#1e3a8a]">{move.board}</span>
-                  {move.action === "加入" ? "" : "移除"}
-                </span>
-                <span className="mt-0.5 block whitespace-nowrap text-[11px] text-faint">
-                  {etDateLabel(move.movedAt) ? `ET ${etDateLabel(move.movedAt)}` : ""}
-                </span>
-              </button>
-            ))}
+        <div className="relative mt-4 flex flex-1 flex-col">
+          <div className="relative">
+            <span className="absolute top-2 bottom-2 left-[7px] w-px bg-[#d6dee6]" />
+            <span className="absolute top-0 left-[3px] text-[10px] leading-none text-[#1e3a8a]">▲</span>
+            <div className="space-y-1">
+              {preview.map((move) => (
+                <button
+                  key={move.id}
+                  type="button"
+                  onClick={() => onOpen(move.ticker)}
+                  className="relative w-full rounded-xl py-2 pr-2 pl-6 text-left transition-all hover:bg-[#f6f8fb]"
+                >
+                  <span className="absolute top-4 left-[4px] size-[7px] rounded-full bg-[#1e3a8a] ring-2 ring-white" />
+                  <span className="flex items-center gap-2">
+                    <TickerLogo ticker={move.ticker} />
+                    <span className="font-bold text-ink">{move.ticker}</span>
+                  </span>
+                  <span className="mt-1 block text-xs leading-5 text-muted">
+                    {move.action === "加入" ? "增加到" : "从"}
+                    <span className="mx-0.5 font-bold text-[#1e3a8a]">{move.board}</span>
+                    {move.action === "加入" ? "" : "移除"}
+                  </span>
+                  <span className="mt-0.5 block whitespace-nowrap text-[11px] text-faint">
+                    {etDateLabel(move.movedAt) ? `ET ${etDateLabel(move.movedAt)}` : ""}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {preview.length === 0 ? <p className="py-8 text-center text-sm text-muted">暂无</p> : null}
           </div>
-          {preview.length === 0 ? <p className="py-8 text-center text-sm text-muted">暂无</p> : null}
-          {sorted.length > 6 ? (
-            <div className="mt-4 text-right">
+          {sorted.length > preview.length ? (
+            <div className="mt-auto pt-4 text-right">
               <button type="button" onClick={onToggle} className="rounded-full bg-black/[0.04] px-3 py-1 text-sm font-medium text-[#3d6f8f] transition-colors hover:bg-black/[0.08]">
                 查看全部 →
               </button>
@@ -1267,7 +1269,7 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
   const [faded, setFaded] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const pageRef = useRef<HTMLElement>(null);
-  const drag = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const drag = useRef<{ startX: number; startY: number; origX: number; origY: number; action: "top" | "back" | "" } | null>(null);
   const moved = useRef(false);
   const timer = useRef<number | null>(null);
   const backRef = useRef(onBack);
@@ -1375,20 +1377,35 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
       window.removeEventListener("touchcancel", onEnd);
     };
   }, [leaving]);
-  const onPointerDown = (e: React.PointerEvent) => {
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const action = (e.target as HTMLElement).closest("button")?.getAttribute("aria-label");
     moved.current = false;
-    drag.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
+    drag.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pos.x,
+      origY: pos.y,
+      action: action === "回到顶部" ? "top" : action === "返回上一层" ? "back" : "",
+    };
     resetFade();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
-  const onPointerMove = (e: React.PointerEvent) => {
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
     const dx = e.clientX - drag.current.startX;
     const dy = e.clientY - drag.current.startY;
-    if (Math.abs(dx) + Math.abs(dy) > 6) moved.current = true;
+    if (Math.abs(dx) + Math.abs(dy) <= 8) return;
+    moved.current = true;
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.setPointerCapture(e.pointerId);
     setPos({ x: drag.current.origX + dx, y: drag.current.origY + dy });
   };
-  const onPointerUp = () => { drag.current = null; };
+  const onPointerUp = () => {
+    const action = drag.current?.action;
+    const wasDrag = moved.current;
+    drag.current = null;
+    if (wasDrag || !action) return;
+    if (action === "top") window.scrollTo({ top: 0, behavior: "smooth" });
+    else leave();
+  };
   const parsed = parseBrief(level.brief);
   const y26 = parseValueBand(level.value2026);
   const y27 = parseValueBand(level.value2027);
@@ -1419,7 +1436,7 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        className={`fixed z-50 transition-opacity hover:opacity-100 md:hidden ${
+        className={`fixed z-50 transition-opacity hover:opacity-100 ${
           faded ? "opacity-10 duration-700" : "opacity-100 duration-200"
         }`}
         style={{ left: pos.x, top: `calc(50% + ${pos.y}px)`, transform: "translateY(-50%)" }}
@@ -1427,11 +1444,6 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
         <button
           type="button"
           aria-label="回到顶部"
-          onClick={() => {
-            if (moved.current) return;
-            resetFade();
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }}
           className="absolute bottom-[calc(100%+10px)] grid size-10 place-items-center rounded-full border border-black/10 bg-white/90 text-[#3d6f8f] shadow-md backdrop-blur active:scale-95"
         >
           <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1440,10 +1452,6 @@ function StockView({ level, onBack }: { level: Level; onBack: () => void }) {
         </button>
         <button
           type="button"
-          onClick={() => {
-            if (moved.current) return;
-            leave();
-          }}
           aria-label="返回上一层"
           className="grid size-10 place-items-center rounded-full border border-black/10 bg-white/90 text-[#3d6f8f] shadow-md backdrop-blur active:scale-95"
         >
