@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as DualMaRouteImport } from './routes/dual-ma'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ManageRouteImport } from './routes/manage'
 import { Route as NotesRouteImport } from './routes/notes'
@@ -17,6 +18,7 @@ import { Route as OpportunityRouteImport } from './routes/opportunity'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as WatchRouteImport } from './routes/watch'
 import { Route as ApiAiCommentaryRouteImport } from './routes/api/ai-commentary'
+import { Route as DualMaScannerRouteImport } from './routes/dual-ma_.scanner'
 import { Route as ManageExitsRouteImport } from './routes/manage_.exits'
 import { Route as ManageNotesRouteImport } from './routes/manage_.notes'
 import { Route as ManageReturnsRouteImport } from './routes/manage_.returns'
@@ -31,6 +33,11 @@ import { Route as ApiNotesImageIdRouteImport } from './routes/api/notes/image_.$
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DualMaRoute = DualMaRouteImport.update({
+  id: '/dual-ma',
+  path: '/dual-ma',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -66,6 +73,11 @@ const WatchRoute = WatchRouteImport.update({
 const ApiAiCommentaryRoute = ApiAiCommentaryRouteImport.update({
   id: '/api/ai-commentary',
   path: '/api/ai-commentary',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DualMaScannerRoute = DualMaScannerRouteImport.update({
+  id: '/dual-ma_/scanner',
+  path: '/dual-ma/scanner',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManageExitsRoute = ManageExitsRouteImport.update({
@@ -121,6 +133,7 @@ const ApiNotesImageIdRoute = ApiNotesImageIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/dual-ma': typeof DualMaRoute
   '/login': typeof LoginRoute
   '/manage': typeof ManageRoute
   '/notes': typeof NotesRoute
@@ -128,6 +141,7 @@ export interface FileRoutesByFullPath {
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
   '/api/ai-commentary': typeof ApiAiCommentaryRoute
+  '/dual-ma/scanner': typeof DualMaScannerRoute
   '/manage/exits': typeof ManageExitsRoute
   '/manage/notes': typeof ManageNotesRoute
   '/manage/returns': typeof ManageReturnsRoute
@@ -141,6 +155,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/dual-ma': typeof DualMaRoute
   '/login': typeof LoginRoute
   '/manage': typeof ManageRoute
   '/notes': typeof NotesRoute
@@ -148,6 +163,7 @@ export interface FileRoutesByTo {
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
   '/api/ai-commentary': typeof ApiAiCommentaryRoute
+  '/dual-ma/scanner': typeof DualMaScannerRoute
   '/manage/exits': typeof ManageExitsRoute
   '/manage/notes': typeof ManageNotesRoute
   '/manage/returns': typeof ManageReturnsRoute
@@ -162,6 +178,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/dual-ma': typeof DualMaRoute
   '/login': typeof LoginRoute
   '/manage': typeof ManageRoute
   '/notes': typeof NotesRoute
@@ -169,6 +186,7 @@ export interface FileRoutesById {
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
   '/api/ai-commentary': typeof ApiAiCommentaryRoute
+  '/dual-ma_/scanner': typeof DualMaScannerRoute
   '/manage_/exits': typeof ManageExitsRoute
   '/manage_/notes': typeof ManageNotesRoute
   '/manage_/returns': typeof ManageReturnsRoute
@@ -184,6 +202,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/dual-ma'
     | '/login'
     | '/manage'
     | '/notes'
@@ -191,6 +210,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/watch'
     | '/api/ai-commentary'
+    | '/dual-ma/scanner'
     | '/manage/exits'
     | '/manage/notes'
     | '/manage/returns'
@@ -204,6 +224,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/dual-ma'
     | '/login'
     | '/manage'
     | '/notes'
@@ -211,6 +232,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/watch'
     | '/api/ai-commentary'
+    | '/dual-ma/scanner'
     | '/manage/exits'
     | '/manage/notes'
     | '/manage/returns'
@@ -224,6 +246,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/dual-ma'
     | '/login'
     | '/manage'
     | '/notes'
@@ -231,6 +254,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/watch'
     | '/api/ai-commentary'
+    | '/dual-ma_/scanner'
     | '/manage_/exits'
     | '/manage_/notes'
     | '/manage_/returns'
@@ -245,6 +269,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  DualMaRoute: typeof DualMaRoute
   LoginRoute: typeof LoginRoute
   ManageRoute: typeof ManageRoute
   NotesRoute: typeof NotesRoute
@@ -252,6 +277,7 @@ export interface RootRouteChildren {
   UsersRoute: typeof UsersRoute
   WatchRoute: typeof WatchRoute
   ApiAiCommentaryRoute: typeof ApiAiCommentaryRoute
+  DualMaScannerRoute: typeof DualMaScannerRoute
   ManageExitsRoute: typeof ManageExitsRoute
   ManageNotesRoute: typeof ManageNotesRoute
   ManageReturnsRoute: typeof ManageReturnsRoute
@@ -271,6 +297,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dual-ma': {
+      id: '/dual-ma'
+      path: '/dual-ma'
+      fullPath: '/dual-ma'
+      preLoaderRoute: typeof DualMaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -320,6 +353,13 @@ declare module '@tanstack/react-router' {
       path: '/api/ai-commentary'
       fullPath: '/api/ai-commentary'
       preLoaderRoute: typeof ApiAiCommentaryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dual-ma_/scanner': {
+      id: '/dual-ma_/scanner'
+      path: '/dual-ma/scanner'
+      fullPath: '/dual-ma/scanner'
+      preLoaderRoute: typeof DualMaScannerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manage_/exits': {
@@ -397,6 +437,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  DualMaRoute: DualMaRoute,
   LoginRoute: LoginRoute,
   ManageRoute: ManageRoute,
   NotesRoute: NotesRoute,
@@ -404,6 +445,7 @@ const rootRouteChildren: RootRouteChildren = {
   UsersRoute: UsersRoute,
   WatchRoute: WatchRoute,
   ApiAiCommentaryRoute: ApiAiCommentaryRoute,
+  DualMaScannerRoute: DualMaScannerRoute,
   ManageExitsRoute: ManageExitsRoute,
   ManageNotesRoute: ManageNotesRoute,
   ManageReturnsRoute: ManageReturnsRoute,

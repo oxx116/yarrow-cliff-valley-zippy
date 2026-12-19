@@ -193,6 +193,16 @@ function PatternList({ marks }: { marks: PatternMark[] }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-bold text-[#0F172A]">{mark.name}</span>
+                  {mark.resonance && !misplaced ? (
+                    <span className="inline-flex items-center rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-bold leading-none text-[#4338CA]">
+                      形态共振
+                    </span>
+                  ) : null}
+                  {mark.conflict && !misplaced ? (
+                    <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-bold leading-none text-[#B45309]">
+                      多空分歧
+                    </span>
+                  ) : null}
                   {misplaced ? (
                     <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-bold leading-none text-[#B45309]">
                       位置不对

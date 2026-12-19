@@ -94,6 +94,9 @@ export function SiteHeader() {
             <Link to="/notes" onClick={markFreshNavigation} className={`hidden text-sm font-medium md:inline ${path.startsWith("/notes") ? "text-ink" : "text-muted"}`}>
               Lei Notes
             </Link>
+            <Link to="/dual-ma" onClick={markFreshNavigation} className={`hidden text-sm font-medium md:inline ${path.startsWith("/dual-ma") ? "text-ink" : "text-muted"}`}>
+              双均线系统
+            </Link>
           </div>
           <div className="hidden items-center gap-5 md:flex">
             <Link to="/watch" onClick={markFreshNavigation} className={`text-sm font-medium ${path === "/watch" ? "text-ink" : "text-muted"}`}>
@@ -199,6 +202,13 @@ export function SiteHeader() {
               className={`block rounded-2xl px-3 py-3 text-base ${path.startsWith("/notes") ? "bg-white text-ink" : "text-ink"}`}
             >
               Lei Notes
+            </Link>
+            <Link
+              to="/dual-ma"
+              onClick={markFreshNavigation}
+              className={`block rounded-2xl px-3 py-3 text-base ${path.startsWith("/dual-ma") ? "bg-white text-ink" : "text-ink"}`}
+            >
+              双均线系统
             </Link>
             <Link
               to="/watch"

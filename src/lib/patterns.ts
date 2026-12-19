@@ -2,22 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireActive } from "@/lib/access";
 import { authMiddleware } from "@/lib/auth/middleware";
 import type { Sql } from "@/lib/db";
-import { scanPatterns } from "@/lib/three-read";
+import {
+  reviewPatternsPure,
+  type PatternMark,
+} from "@/lib/three-read";
 import { refreshCandleCache, type YahooCandle } from "@/lib/yahoo";
 
-export type PatternMark = {
-  id: number;
-  name: string;
-  kind: "止跌" | "见顶";
-  signalOn: string;
-  score: number;
-  grade: string;
-  explain: string;
-  placeNote: string;
-  status: "live" | "broken";
-  brokenOn: string;
-  updatedAt: string;
-};
+export type { PatternMark };
 
 function etDay(ms: number) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -86,12 +77,6 @@ export function settledBars(bars: YahooCandle[], now = new Date()) {
   return bars.filter((bar) => etDay(bar.t) < clock.day);
 }
 
-function num(value: unknown) {
-  if (value == null || value === "") return null;
-  const next = Number(value);
-  return Number.isFinite(next) ? next : null;
-}
-
 export const syncPatternMarks = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input: unknown) => {
@@ -120,65 +105,8 @@ export const syncPatternMarks = createServerFn({ method: "POST" })
     return persistMarks(sql, data.ticker, settledBars(data.bars));
   });
 
-function dataBars(bars: YahooCandle[], signalMs: number) {
-  return bars.filter((bar) => bar.t > signalMs);
-}
-
-function breaks(bar: YahooCandle, how: string, above: number | null, below: number | null) {
-  if (how === "strict") {
-    if (above != null && bar.h > above) return true;
-    if (below != null && bar.l < below) return true;
-    return false;
-  }
-  if (how === "touch") {
-    if (above != null && bar.h >= above) return true;
-    if (below != null && bar.l <= below) return true;
-    return false;
-  }
-  if (how === "close-below") return below != null && bar.c < below;
-  if (above != null && bar.c >= bar.o && bar.h > above) return true;
-  if (below != null && bar.c < bar.o && bar.l < below) return true;
-  return false;
-}
-
-function invertedBreak(later: YahooCandle[], above: number | null, below: number | null) {
-  let confirmedAt = -1;
-  for (let index = 0; index < later.length; index += 1) {
-    const bar = later[index];
-    if (confirmedAt < 0) {
-      if (above != null && bar.c > above) confirmedAt = index;
-      continue;
-    }
-    if (index - confirmedAt > 5) return undefined;
-    if (below != null && bar.c < below) return bar;
-  }
-  return undefined;
-}
-
 export function reviewPatterns(bars: YahooCandle[]): PatternMark[] {
-  const seeds = scanPatterns(bars);
-  const marks: PatternMark[] = [];
-  seeds.forEach((seed, index) => {
-    const misplaced = /抱线|孕线/.test(seed.name) && Boolean(seed.placeNote);
-    if (misplaced && Date.now() - seed.signalMs > 96 * 60 * 60 * 1000) return;
-    const later = dataBars(bars, seed.signalMs);
-    const how = String(seed.breakHow);
-    const hit = how === "invert" ? invertedBreak(later, seed.breakAbove, seed.breakBelow) : later.find((bar) => breaks(bar, how, seed.breakAbove, seed.breakBelow));
-    marks.push({
-      id: seed.signalMs + index,
-      name: seed.name,
-      kind: seed.kind,
-      signalOn: etDay(seed.signalMs),
-      score: seed.score,
-      grade: seed.grade,
-      explain: seed.explain,
-      placeNote: seed.placeNote,
-      status: hit ? "broken" : "live",
-      brokenOn: hit ? etDay(hit.t) : "",
-      updatedAt: new Date((hit ?? { t: seed.signalMs }).t).toISOString(),
-    });
-  });
-  return marks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.id - left.id);
+  return reviewPatternsPure(bars);
 }
 
 async function persistMarks(sql: Sql, ticker: string, bars: YahooCandle[]): Promise<PatternMark[]> {
@@ -205,76 +133,48 @@ async function persistMarks(sql: Sql, ticker: string, bars: YahooCandle[]): Prom
     `;
     await sql`alter table pattern_marks add column if not exists break_how text not null default 'color'`;
     await sql`alter table pattern_marks add column if not exists place_note text not null default ''`;
-    await sql`delete from pattern_marks where signal_on < '2026-11-01' or name like '%抱线%' or name like '%孕线%' or name like '%启明星%' or name like '%黄昏%' or name like '%倒锤子%'`;
-    const seeds = scanPatterns(bars);
-    for (const seed of seeds) {
-      const misplaced = /抱线|孕线/.test(seed.name) && Boolean(seed.placeNote);
-      if (misplaced && Date.now() - seed.signalMs > 96 * 60 * 60 * 1000) continue;
-      const signalOn = etDay(seed.signalMs);
+    await sql`alter table pattern_marks add column if not exists resonance_names text not null default ''`;
+    await sql`alter table pattern_marks add column if not exists conflict boolean not null default false`;
+    await sql`delete from pattern_marks where ticker = ${ticker}`;
+    const reviewed = reviewPatternsPure(bars);
+    for (const mark of reviewed) {
+      const resonanceNamesText = (mark.resonanceNames ?? []).join(",");
+      const updatedMs = Date.parse(mark.updatedAt) || Date.now();
       await sql`
         insert into pattern_marks (
-          ticker, name, kind, signal_on, signal_ms, score, grade, explain, break_above, break_below, break_how, place_note, updated_at
+          ticker, name, kind, signal_on, signal_ms, score, grade, explain, break_above, break_below, break_how, place_note, resonance_names, conflict, status, broken_on, updated_at
         )
         values (
           ${ticker},
-          ${seed.name},
-          ${seed.kind},
-          ${signalOn},
-          ${seed.signalMs},
-          ${seed.score},
-          ${seed.grade},
-          ${seed.explain},
-          ${seed.breakAbove},
-          ${seed.breakBelow},
-          ${seed.breakHow},
-          ${seed.placeNote},
-          to_timestamp(${seed.signalMs / 1000})
+          ${mark.name},
+          ${mark.kind},
+          ${mark.signalOn},
+          ${updatedMs},
+          ${mark.score},
+          ${mark.grade},
+          ${mark.explain},
+          ${null},
+          ${null},
+          ${"strict"},
+          ${mark.placeNote},
+          ${resonanceNamesText},
+          ${Boolean(mark.conflict)},
+          ${mark.status},
+          ${mark.brokenOn},
+          to_timestamp(${updatedMs / 1000})
         )
-        on conflict (ticker, name, signal_on) do nothing
+        on conflict (ticker, name, signal_on) do update set
+          score = excluded.score,
+          grade = excluded.grade,
+          explain = excluded.explain,
+          place_note = excluded.place_note,
+          resonance_names = excluded.resonance_names,
+          conflict = excluded.conflict,
+          status = excluded.status,
+          broken_on = excluded.broken_on,
+          updated_at = excluded.updated_at
       `;
     }
-    await sql`
-      update pattern_marks
-      set status = 'live', broken_on = '', updated_at = to_timestamp(signal_ms / 1000)
-      where ticker = ${ticker} and status = 'broken'
-    `;
-    const open = await sql<{
-      id: number;
-      signal_ms: number;
-      break_above: number | null;
-      break_below: number | null;
-      break_how: string | null;
-      status: string;
-    }>`
-      select id, signal_ms, break_above, break_below, break_how, status
-      from pattern_marks
-      where ticker = ${ticker} and status = 'live'
-    `;
-    for (const row of open) {
-      const above = num(row.break_above);
-      const below = num(row.break_below);
-      const how = row.break_how || "color";
-      const signalMs = Number(row.signal_ms);
-      const later = dataBars(bars, signalMs);
-      const hit =
-        how === "invert"
-          ? invertedBreak(later, above, below)
-          : later.find((bar) => breaks(bar, how, above, below));
-      if (!hit) continue;
-      await sql`
-        update pattern_marks
-        set status = 'broken',
-            broken_on = ${etDay(hit.t)},
-            updated_at = to_timestamp(${hit.t / 1000})
-        where id = ${row.id} and status = 'live'
-      `;
-    }
-    await sql`
-      delete from pattern_marks
-      where (name like '%抱线%' or name like '%孕线%')
-        and place_note <> ''
-        and signal_ms < ${Date.now() - 96 * 60 * 60 * 1000}
-    `;
     const rows = await sql<{
       id: number;
       name: string;
@@ -284,29 +184,40 @@ async function persistMarks(sql: Sql, ticker: string, bars: YahooCandle[]): Prom
       grade: string;
       explain: string;
       place_note: string;
+      resonance_names: string;
+      conflict: boolean;
       status: string;
       broken_on: string;
       updated_at: string;
     }>`
-      select id, name, kind, signal_on, score, grade, explain, place_note, status, broken_on,
+      select id, name, kind, signal_on, score, grade, explain, place_note, resonance_names, conflict, status, broken_on,
              to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at
       from pattern_marks
       where ticker = ${ticker}
       order by updated_at desc, signal_ms desc
     `;
-    return rows.map((row) => ({
-      id: Number(row.id),
-      name: row.name,
-      kind: row.kind === "见顶" ? "见顶" : "止跌",
-      signalOn: row.signal_on,
-      score: Number(row.score),
-      grade: row.grade,
-      explain: row.explain,
-      placeNote: row.place_note ?? "",
-      status: row.status === "broken" ? "broken" : "live",
-      brokenOn: row.broken_on ?? "",
-      updatedAt: row.updated_at,
-    }));
+    return rows.map((row) => {
+      const resonanceNames = (row.resonance_names ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        id: Number(row.id),
+        name: row.name,
+        kind: row.kind === "见顶" ? "见顶" : "止跌",
+        signalOn: row.signal_on,
+        score: Number(row.score),
+        grade: row.grade,
+        explain: row.explain,
+        placeNote: row.place_note ?? "",
+        status: row.status === "broken" ? "broken" : "live",
+        brokenOn: row.broken_on ?? "",
+        updatedAt: row.updated_at,
+        resonance: resonanceNames.length > 0,
+        resonanceNames,
+        conflict: Boolean(row.conflict),
+      };
+    });
 }
 
 async function cachedBars(sql: Sql, ticker: string) {

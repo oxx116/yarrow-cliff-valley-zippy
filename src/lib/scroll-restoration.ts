@@ -12,6 +12,8 @@ type PendingRestore = {
 let activeKey = "";
 let internalNavDepth = 0;
 let nextNavMode: "normal" | "pop" | "fresh" = "normal";
+let lastReplaceKey = "";
+let lastReplaceAt = 0;
 let restoringUntil = 0;
 let pendingRestore: PendingRestore | null = null;
 const restoreListeners = new Set<() => void>();
@@ -98,8 +100,12 @@ export function replaceUrlSearch(updates: Record<string, string | null | undefin
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (nextUrl === currentUrl) return;
 
+  const nextKey = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+  lastReplaceKey = nextKey;
+  lastReplaceAt = Date.now();
   window.history.replaceState(window.history.state, "", nextUrl);
-  activeKey = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+  activeKey = nextKey;
+  saveScrollPositionForKey(nextKey, window.scrollY);
 }
 
 function performRestoreTo(targetY: number, maxFrames = 10) {
@@ -212,8 +218,20 @@ export function GlobalScrollRestoration() {
     const key = currentLocationKey() || locationKey;
     const prevKey = prevKeyRef.current;
 
+    // In-place query param updates (e.g. expanding a month accordion, typing in search/filter)
+    // must NEVER jump the viewport back to top or pollute back-navigation depth.
+    if (key === lastReplaceKey && Date.now() - lastReplaceAt < 1500) {
+      lastReplaceKey = "";
+      prevKeyRef.current = key;
+      activeKey = key;
+      return;
+    }
+
+    const mode = nextNavMode;
+    nextNavMode = "normal";
+
     if (prevKey !== null && prevKey !== key) {
-      if (nextNavMode === "pop") {
+      if (mode === "pop") {
         internalNavDepth = Math.max(0, internalNavDepth - 1);
       } else {
         internalNavDepth += 1;
@@ -221,9 +239,6 @@ export function GlobalScrollRestoration() {
     }
     prevKeyRef.current = key;
     activeKey = key;
-
-    const mode = nextNavMode;
-    nextNavMode = "normal";
 
     if (mode === "fresh") {
       pendingRestore = null;

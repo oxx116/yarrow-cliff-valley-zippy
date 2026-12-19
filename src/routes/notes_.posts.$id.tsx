@@ -25,7 +25,7 @@ function etDate(iso: string) {
 
 function PostPage() {
   const { id } = useParams({ from: "/notes_/posts/$id" });
-  const goBack = useSmartBack("/notes?tab=posts");
+  const goBack = useSmartBack("/notes");
   const { user, isPending } = useCurrentUserState();
   const [post, setPost] = useState<Post | null | undefined>(undefined);
   const [error, setError] = useState("");

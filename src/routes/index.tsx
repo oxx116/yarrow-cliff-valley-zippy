@@ -9,7 +9,7 @@ import { markBackNavigation } from "@/lib/scroll-restoration";
 import { useShortcutLabel } from "@/components/command-search";
 import { firstArrival, noteStockClick } from "@/lib/access";
 import { btcQuote, indexQuote, oilQuote, indicesQuote, cnnFearGreed, type BtcQuote } from "@/lib/btc";
-import { currentZoneLabel, etDateLabel, isRightBreak, listedBoard, parseBrief, parseValueBand, rightBreakZone, usEasternStamp, type WatchState } from "@/lib/brief";
+import { currentZoneLabel, etDateLabel, isRightBreak, layoutChain, listedBoard, parseBrief, parseValueBand, rightBreakZone, usEasternStamp, type WatchState, type Zone } from "@/lib/brief";
 import { ThreeCandleCard } from "@/components/three-candle";
 import { getBoardSparks, getYahooFacts, type YahooFacts } from "@/lib/yahoo";
 import { getLevel, listHome, type BreakoutExit, type Level, type WatchMove } from "@/lib/levels";
@@ -673,6 +673,7 @@ function Home() {
             title={boards.find((board) => board.key === focus)?.title ?? ""}
             tone={boards.find((board) => board.key === focus)?.tone ?? ""}
             rows={grouped[focus]}
+            entered={entered}
             sparks={sparks}
             open
             onToggle={() => setFocus(null)}
@@ -687,6 +688,7 @@ function Home() {
                   title={board.title}
                   tone={board.tone}
                   rows={grouped[board.key]}
+                  entered={entered}
                   sparks={sparks}
                   open={false}
                   onToggle={() => {
@@ -766,56 +768,153 @@ function moveOf(level: Level) {
   return close > open ? { up: true, arrow: "▲" } : { up: false, arrow: "▼" };
 }
 
+function formatEtDay(raw: string): string {
+  const text = raw.trim();
+  if (!text) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return text === "2000-01-01" ? "" : text;
+  }
+  const day = etDateLabel(text);
+  return day === "2000-01-01" ? "" : day;
+}
+
+function normalizeBriefZones(list: Zone[]): Zone[] {
+  return list
+    .map((z) => {
+      const a = Number(z.low);
+      const b = Number(z.high);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+      return a > b ? { ...z, low: z.high, high: z.low } : z;
+    })
+    .filter((z): z is Zone => z !== null);
+}
+
 function PositionBar({ brief, close }: { brief: string; close: string }) {
   const parsed = parseBrief(brief);
+  const support = normalizeBriefZones(parsed.support);
+  const resistance = normalizeBriefZones(parsed.resistance);
+  if (support.length === 0 && resistance.length === 0) return null;
+
   const price = Number(close);
-  const zones = [
-    ...parsed.support.map((z) => ({
-      low: Number(z.low),
-      high: Number(z.high),
-      kind: isRightBreak(z.note) ? ("右侧" as const) : ("支撑" as const),
-    })),
-    ...parsed.resistance.map((z) => ({
-      low: Number(z.low),
-      high: Number(z.high),
-      kind: isRightBreak(z.note) ? ("右侧" as const) : ("压力" as const),
-    })),
-  ].filter((z) => Number.isFinite(z.low) && Number.isFinite(z.high) && z.high >= z.low);
-
-  if (zones.length === 0) return null;
-
   const hasPrice = close.trim() !== "" && Number.isFinite(price);
-  let target = zones.find((z) => hasPrice && price >= z.low && price <= z.high) ?? null;
-  if (!target && hasPrice) {
-    target = zones.reduce((best, z) => {
-      const dist = (item: typeof z) => (price < item.low ? item.low - price : price > item.high ? price - item.high : 0);
-      return dist(z) < dist(best) ? z : best;
-    });
+  const chain = layoutChain(support, resistance, hasPrice ? String(price) : "");
+
+  // Case 1: Close is inside a zone -> show exact position within that active zone (dynamic role from layoutChain)
+  if (chain.current) {
+    const z = chain.current;
+    const low = Number(z.low);
+    const high = Number(z.high);
+    const kind = isRightBreak(z.note) ? ("右侧" as const) : z.role;
+    const span = high - low || 1;
+    const rawPct = hasPrice ? ((price - low) / span) * 100 : 50;
+    const arrowPct = Math.max(2, Math.min(98, rawPct));
+
+    const barBg =
+      kind === "支撑"
+        ? "bg-[#1d7a45]/25"
+        : kind === "右侧"
+          ? "bg-[#d97706]/25"
+          : "bg-[#c41e16]/25";
+    const dotBg =
+      kind === "支撑"
+        ? "bg-[#1d7a45]"
+        : kind === "右侧"
+          ? "bg-[#d97706]"
+          : "bg-[#c41e16]";
+    const fillBg =
+      kind === "支撑"
+        ? "bg-[#1d7a45]"
+        : kind === "右侧"
+          ? "bg-[#d97706]"
+          : "bg-[#c41e16]";
+
+    return (
+      <span className="mt-2.5 block">
+        <span className="relative block pt-2.5">
+          {hasPrice ? (
+            <span
+              className="absolute top-0 -translate-x-1/2 text-[9px] leading-none text-ink"
+              style={{ left: `${arrowPct}%` }}
+              aria-hidden="true"
+            >
+              ▼
+            </span>
+          ) : null}
+          <span className={`relative block h-1.5 w-full overflow-hidden rounded-full ${barBg}`}>
+            {hasPrice ? (
+              <span
+                className={`absolute top-0 bottom-0 left-0 rounded-full ${fillBg}`}
+                style={{ width: `${Math.max(0, Math.min(100, rawPct))}%` }}
+              />
+            ) : null}
+          </span>
+        </span>
+        <span className="mt-1 flex items-center justify-between text-[10px] leading-none text-faint">
+          <span className="inline-flex items-center gap-1">
+            <span className={`size-1.5 rounded-full ${dotBg}`} />
+            {kind} {z.low}–{z.high}
+          </span>
+          <span className="tabular-nums">{Math.round(Math.max(0, Math.min(100, rawPct)))}%</span>
+        </span>
+      </span>
+    );
   }
-  if (!target) target = zones[0];
 
-  const span = target.high - target.low || 1;
-  const rawPct = hasPrice ? ((price - target.low) / span) * 100 : 50;
-  const arrowPct = Math.max(2, Math.min(98, rawPct));
+  // Case 2: Close is in the corridor between nearest support (below) and nearest resistance (above)
+  const nearestSup = chain.below[0] ?? null;
+  const nearestRes = chain.above[chain.above.length - 1] ?? null;
 
-  const barBg =
-    target.kind === "支撑"
-      ? "bg-[#1d7a45]/25"
-      : target.kind === "右侧"
-        ? "bg-[#d97706]/25"
-        : "bg-[#c41e16]/25";
-  const dotBg =
-    target.kind === "支撑"
-      ? "bg-[#1d7a45]"
-      : target.kind === "右侧"
-        ? "bg-[#d97706]"
-        : "bg-[#c41e16]";
-  const fillBg =
-    target.kind === "支撑"
-      ? "bg-[#1d7a45]"
-      : target.kind === "右侧"
-        ? "bg-[#d97706]"
-        : "bg-[#c41e16]";
+  if (hasPrice && nearestSup && nearestRes) {
+    const supEdge = Number(nearestSup.high);
+    const resEdge = Number(nearestRes.low);
+    const span = resEdge - supEdge > 0 ? resEdge - supEdge : 1;
+    const rawPct = ((price - supEdge) / span) * 100;
+    const clampedPct = Math.max(0, Math.min(100, rawPct));
+    const arrowPct = Math.max(4, Math.min(96, clampedPct));
+
+    return (
+      <span className="mt-2.5 block">
+        <span className="relative block pt-2.5">
+          <span
+            className="absolute top-0 -translate-x-1/2 text-[9px] leading-none text-ink"
+            style={{ left: `${arrowPct}%` }}
+            aria-hidden="true"
+          >
+            ▼
+          </span>
+          <span className="relative block h-1.5 w-full overflow-hidden rounded-full bg-gradient-to-r from-[#1d7a45]/35 via-[#e5e7eb] to-[#c41e16]/35">
+            <span
+              className="absolute top-0 bottom-0 left-0 rounded-full bg-gradient-to-r from-[#1d7a45] to-[#1d7a45]/55"
+              style={{ width: `${clampedPct}%` }}
+            />
+          </span>
+        </span>
+        <span className="mt-1 flex items-center justify-between gap-2 text-[10px] leading-none tabular-nums text-faint">
+          <span className="inline-flex min-w-0 items-center gap-1 truncate">
+            <span className="size-1.5 shrink-0 rounded-full bg-[#1d7a45]" />
+            支撑 {nearestSup.low}–{nearestSup.high}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1">
+            压力 {nearestRes.low}–{nearestRes.high}
+            <span className="size-1.5 shrink-0 rounded-full bg-[#c41e16]" />
+          </span>
+        </span>
+      </span>
+    );
+  }
+
+  // Case 3: Above all zones (only support below) or below all zones (only resistance above)
+  const fallback = nearestSup ?? nearestRes;
+  if (!fallback) return null;
+  const low = Number(fallback.low);
+  const high = Number(fallback.high);
+  const kind = isRightBreak(fallback.note) ? ("右侧" as const) : fallback.role;
+  const aboveAll = hasPrice && price > high;
+  const rawPct = aboveAll ? 100 : 0;
+  const arrowPct = aboveAll ? 98 : 2;
+  const barBg = kind === "支撑" ? "bg-[#1d7a45]/25" : kind === "右侧" ? "bg-[#d97706]/25" : "bg-[#c41e16]/25";
+  const dotBg = kind === "支撑" ? "bg-[#1d7a45]" : kind === "右侧" ? "bg-[#d97706]" : "bg-[#c41e16]";
+  const fillBg = kind === "支撑" ? "bg-[#1d7a45]" : kind === "右侧" ? "bg-[#d97706]" : "bg-[#c41e16]";
 
   return (
     <span className="mt-2.5 block">
@@ -833,7 +932,7 @@ function PositionBar({ brief, close }: { brief: string; close: string }) {
           {hasPrice ? (
             <span
               className={`absolute top-0 bottom-0 left-0 rounded-full ${fillBg}`}
-              style={{ width: `${Math.max(0, Math.min(100, rawPct))}%` }}
+              style={{ width: `${rawPct}%` }}
             />
           ) : null}
         </span>
@@ -841,11 +940,9 @@ function PositionBar({ brief, close }: { brief: string; close: string }) {
       <span className="mt-1 flex items-center justify-between text-[10px] leading-none text-faint">
         <span className="inline-flex items-center gap-1">
           <span className={`size-1.5 rounded-full ${dotBg}`} />
-          {target.kind} {target.low}–{target.high}
+          {kind} {fallback.low}–{fallback.high}
         </span>
-        {hasPrice && (price < target.low || price > target.high) ? (
-          <span>{price < target.low ? "低于区间" : "高于区间"}</span>
-        ) : null}
+        {hasPrice ? <span>{aboveAll ? "高于区间" : "低于区间"}</span> : null}
       </span>
     </span>
   );
@@ -859,6 +956,7 @@ function Board({
   title,
   tone,
   rows,
+  entered,
   sparks,
   open,
   onToggle,
@@ -867,6 +965,7 @@ function Board({
   title: string;
   tone: string;
   rows: Level[];
+  entered: Record<string, string>;
   sparks: Record<string, number[]>;
   open: boolean;
   onToggle: () => void;
@@ -877,6 +976,7 @@ function Board({
     ? rows.filter((level) => level.ticker.toLowerCase().includes(filter.trim().toLowerCase()))
     : rows.slice(0, 5);
   const boardInfo = boards.find((board) => board.title === title);
+  const isBreakoutBoard = boardInfo?.key === "右侧突破";
   const topBar = boardInfo?.topBar ?? "bg-[#1d7a45]";
   const barColor = boardInfo?.bar ?? "bg-[#1d7a45]";
   return (
@@ -914,6 +1014,10 @@ function Board({
           const tonePrice = move.up === null ? "text-ink" : move.up ? "text-[#00a650]" : "text-bad";
           const zone = zoneLine(level);
           const right = rightBreakZone(level.brief);
+          const breakoutDay =
+            formatEtDay(level.rightBreakoutOn) ||
+            formatEtDay(entered[level.ticker.toUpperCase()] ?? "") ||
+            etDateLabel(level.closeAt);
           const when = etDateLabel(level.closeAt);
           const close = Number(level.lastClose);
           const openPrice = Number(level.lastOpen);
@@ -939,12 +1043,23 @@ function Board({
                   {move.arrow} {level.lastClose || "—"}
                 </span>
               </span>
-              <span className="mt-1.5 flex items-baseline justify-between gap-2 whitespace-nowrap">
-                <span className="min-w-0 truncate text-xs font-semibold text-[#4b5563]">
-                  {zone || (right ? `右侧 ${right.low}–${right.high}` : "—")}
+              {isBreakoutBoard ? (
+                <span className="mt-1.5 flex items-baseline justify-between gap-2 whitespace-nowrap">
+                  <span className="min-w-0 truncate text-xs font-semibold text-[#006747]">
+                    {right ? `右侧 ${right.low}–${right.high}` : zone || "—"}
+                  </span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-faint">
+                    {breakoutDay ? `ET ${breakoutDay} 突破` : ""}
+                  </span>
                 </span>
-                <span className={`shrink-0 text-[11px] tabular-nums text-faint`}>{when ? `ET ${when}` : ""}</span>
-              </span>
+              ) : (
+                <span className="mt-1.5 flex items-baseline justify-between gap-2 whitespace-nowrap">
+                  <span className="min-w-0 truncate text-xs font-semibold text-[#4b5563]">
+                    {zone || (right ? `右侧 ${right.low}–${right.high}` : "—")}
+                  </span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-faint">{when ? `ET ${when}` : ""}</span>
+                </span>
+              )}
               <PositionBar brief={level.brief} close={level.lastClose} />
             </button>
           );
@@ -1166,7 +1281,7 @@ function Holdings({
               const wash = ret > 0 ? "border-[#b7e0c2]/60 bg-gradient-to-br from-[#eefaf3] to-[#f7fcf9]" : ret < 0 ? "border-[#f5c2c2]/60 bg-gradient-to-br from-[#fef1f1] to-[#fff8f8]" : "border-black/[0.05] bg-[#f8f9fa]";
               const leftBar = ret > 0 ? "bg-[#1d7a45]" : ret < 0 ? "bg-[#c41e16]" : "bg-[#8b9096]";
               const move = moveOf(level);
-              const when = etDateLabel(level.closeAt);
+              const enteredDay = formatEtDay(level.rightEnteredOn);
               return (
                 <button
                   key={level.id}
@@ -1190,7 +1305,7 @@ function Holdings({
                   <span className="flex items-end justify-between gap-2 whitespace-nowrap border-t border-black/[0.04] pt-2 text-xs text-muted">
                     <span>
                       成本 <strong className="font-semibold text-ink tabular-nums">${level.rightCost || "—"}</strong>
-                      {when ? <span className="mt-0.5 block text-[11px] text-faint">ET {when}</span> : null}
+                      {enteredDay ? <span className="mt-0.5 block text-[11px] text-faint">建仓 ET {enteredDay}</span> : null}
                     </span>
                     <span className="text-right">
                       <span className="block text-[11px] text-faint">现价</span>

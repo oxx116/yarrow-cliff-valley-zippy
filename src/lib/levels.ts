@@ -26,6 +26,7 @@ export type Level = {
   rightPhase: "" | "watch" | "in";
   rightCost: string;
   rightEnteredOn: string;
+  rightBreakoutOn: string;
 };
 
 export type WatchMove = {
@@ -137,6 +138,7 @@ function toLevel(row: LevelRow): Level {
     rightPhase: "",
     rightCost: "",
     rightEnteredOn: "",
+    rightBreakoutOn: "",
   };
 }
 
@@ -302,6 +304,43 @@ function bookExit(
   return null;
 }
 
+async function findHistoricalBreakoutDay(
+  sql: Sql,
+  ticker: string,
+  low: number,
+  high: number,
+  fallbackDay: string,
+): Promise<string> {
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return fallbackDay;
+  try {
+    const cached = await sql<{ bars: Array<{ t: number; o: number; c: number }> | string }>`
+      select bars from candle_cache where upper(ticker) = ${ticker} limit 1
+    `;
+    const raw = cached[0]?.bars;
+    const bars = typeof raw === "string" ? (JSON.parse(raw) as Array<{ t: number; o: number; c: number }>) : raw;
+    if (!Array.isArray(bars) || bars.length === 0) return fallbackDay;
+
+    // Walk backward from the latest bar to find the earliest bar in the current unbroken run
+    // (staying >= low) that broke out (>= high).
+    let runStart = bars.length - 1;
+    for (let i = bars.length - 1; i >= 0; i -= 1) {
+      const b = bars[i];
+      if (!Number.isFinite(b.c) || !Number.isFinite(b.o)) continue;
+      if (b.c < low || b.o < low) break;
+      runStart = i;
+    }
+    for (let i = runStart; i < bars.length; i += 1) {
+      const b = bars[i];
+      if ((Number.isFinite(b.c) && b.c >= high) || (Number.isFinite(b.o) && b.o >= high)) {
+        return sessionDay(new Date(b.t).toISOString());
+      }
+    }
+  } catch {
+    /* ignore cache lookup errors */
+  }
+  return fallbackDay;
+}
+
 async function syncBreakoutBook(sql: Sql, levels: Level[]) {
   await ensureBreakoutBook(sql);
   const stored = await sql<{
@@ -346,20 +385,29 @@ async function syncBreakoutBook(sql: Sql, levels: Level[]) {
       level.rightPhase = row.phase === "in" ? "in" : "watch";
       level.rightCost = row.cost ?? "";
       level.rightEnteredOn = row.entered_on ?? "";
+      level.rightBreakoutOn = row.breakout_on ?? "";
       continue;
     }
     const day = sessionDay(level.closeAt);
     if (!row) {
-      if (raw === "右侧突破") {
+      if (raw === "右侧突破" && zone) {
+        const breakoutDay = await findHistoricalBreakoutDay(
+          sql,
+          ticker,
+          Number(zone.low),
+          Number(zone.high),
+          day,
+        );
         await sql`
           insert into breakout_book (ticker, phase, breakout_on, cost)
-          values (${ticker}, 'watch', ${day}, '')
+          values (${ticker}, 'watch', ${breakoutDay}, '')
         `;
         level.rightPhase = "watch";
+        level.rightBreakoutOn = breakoutDay;
       }
       continue;
     }
-    const pullback = day > row.breakout_on && close > Number(zone.low) && close <= Number(zone.high);
+    const pullback = Boolean(zone) && day > row.breakout_on && close > Number(zone!.low) && close <= Number(zone!.high);
     if (row.phase !== "in" && pullback) {
       await sql`
         update breakout_book
@@ -369,12 +417,14 @@ async function syncBreakoutBook(sql: Sql, levels: Level[]) {
       level.rightPhase = "in";
       level.rightCost = level.lastClose;
       level.rightEnteredOn = day;
+      level.rightBreakoutOn = row.breakout_on ?? "";
       await logBoardMove(sql, ticker, level.name, "加入", RETURN_BOARD);
       continue;
     }
     level.rightPhase = row.phase === "in" ? "in" : "watch";
     level.rightCost = row.cost ?? "";
     level.rightEnteredOn = row.entered_on ?? "";
+    level.rightBreakoutOn = row.breakout_on ?? "";
   }
   for (const [ticker, row] of book) {
     if (live.has(ticker)) continue;
@@ -617,6 +667,8 @@ async function runDueQuotes(sql: Sql) {
   if (closes > 0) {
     const { refreshTechIfDue } = await import("@/lib/patterns");
     await refreshTechIfDue(sql);
+    const { prewarmOpportunityBoard } = await import("@/lib/opportunity");
+    void prewarmOpportunityBoard(sql);
   }
   return { opens, closes };
 }
@@ -730,6 +782,8 @@ export const refreshClosesOnly = createServerFn({ method: "POST" })
           await syncWatchMoves(sql, levels);
           const { refreshTechIfDue } = await import("@/lib/patterns");
           await refreshTechIfDue(sql);
+          const { prewarmOpportunityBoard } = await import("@/lib/opportunity");
+          void prewarmOpportunityBoard(sql);
         }
         return closes;
       })
@@ -1225,6 +1279,8 @@ export const saveLevel = createServerFn({ method: "POST" })
       if (parsedSide(data.brief, "support") || parsedSide(data.brief, "resistance")) {
         await logBoardMove(sql, data.ticker, name, "加入", "点位");
       }
+      const { invalidateOpportunityCache } = await import("@/lib/opportunity");
+      invalidateOpportunityCache();
       return { id: Number(rows[0]?.id) };
     }
     const current = await sql<{
@@ -1269,6 +1325,8 @@ export const saveLevel = createServerFn({ method: "POST" })
     if (supportChanged || resistanceChanged) {
       await logBoardMove(sql, data.ticker, name, "加入", "点位");
     }
+    const { invalidateOpportunityCache } = await import("@/lib/opportunity");
+    invalidateOpportunityCache();
     return { id: data.id };
   });
 
@@ -1282,5 +1340,7 @@ export const deleteLevel = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const sql = await requireAdmin(context.userId);
     await sql`delete from levels where id = ${data.id}`;
+    const { invalidateOpportunityCache } = await import("@/lib/opportunity");
+    invalidateOpportunityCache();
     return { ok: true };
   });
