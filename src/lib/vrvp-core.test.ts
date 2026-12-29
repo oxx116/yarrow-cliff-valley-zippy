@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DualMaBar } from "./dual-ma-core.ts";
-import { computeVisibleVrvp } from "./vrvp-core.ts";
+import { computeVisibleVrvp, DEFAULT_VRVP_OPTIONS, VRVP_COLORS } from "./vrvp-core.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BASE_TS = Date.parse("2026-10-01T14:30:00Z");
@@ -62,4 +62,22 @@ test("VRVP 自动使用低周期 K 线细分，并对超出低周期覆盖的历
   assert.ok(Math.abs(profile.totalVol - 10_000) < 1e-6);
   // Thanks to LTF subdivision, POC is concentrated in 100..102 instead of spread evenly across 100..110!
   assert.ok(profile.pocPrice >= 100 && profile.pocPrice <= 102);
+});
+
+test("VRVP 极简默认参数（160行、Total、宽度38%、Row Gap 13%、上限400/240、极简配色）", () => {
+  assert.equal(DEFAULT_VRVP_OPTIONS.rowSizeInput, 160);
+  assert.equal(DEFAULT_VRVP_OPTIONS.volMode, "Total");
+  assert.equal(DEFAULT_VRVP_OPTIONS.widthPct, 38);
+  assert.equal(DEFAULT_VRVP_OPTIONS.rowPadPct, 13.0);
+  assert.equal(DEFAULT_VRVP_OPTIONS.showPoc, false);
+  assert.equal(VRVP_COLORS.vaUp, "rgba(38, 166, 154, 0.30)");
+  assert.equal(VRVP_COLORS.outUp, "rgba(135, 139, 148, 0.25)");
+
+  const bars: DualMaBar[] = [
+    makeBar(0, 100, 150, 100, 140, 1000),
+    makeBar(1, 140, 150, 110, 120, 1000),
+  ];
+  // Total mode allows up to 400 rows; Up/Down mode caps at 240 rows
+  assert.equal(computeVisibleVrvp(bars, "1d", 0, 1, { volMode: "Total", rowSizeInput: 500 })?.numRows, 400);
+  assert.equal(computeVisibleVrvp(bars, "1d", 0, 1, { volMode: "Up/Down", rowSizeInput: 500 })?.numRows, 240);
 });

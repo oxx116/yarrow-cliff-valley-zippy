@@ -8,6 +8,8 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
+  TickMarkType,
   type IChartApi,
   type ISeriesApi,
   type LogicalRange,
@@ -66,32 +68,92 @@ const ET_CROSSHAIR_FMT = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
 });
 
-function formatEtTime(time: Time, isIntraday: boolean): string {
-  if (typeof time === "string") return time;
+const WEEKDAY_ZH = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+const ET_WEEKDAY_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  weekday: "short",
+});
+
+const SHORT_WD_MAP: Record<string, string> = {
+  Sun: "日",
+  Mon: "一",
+  Tue: "二",
+  Wed: "三",
+  Thu: "四",
+  Fri: "五",
+  Sat: "六",
+};
+
+function weekdayCharForTime(time: Time, isIntraday: boolean): string {
+  if (typeof time === "string") {
+    const m = time.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) {
+      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      return WEEKDAY_ZH[d.getUTCDay()] ?? "";
+    }
+    return "";
+  }
   if (typeof time === "number") {
     const d = new Date(time * 1000);
     if (!isIntraday) {
-      return d.toISOString().slice(0, 10);
+      return WEEKDAY_ZH[d.getUTCDay()] ?? "";
+    }
+    return SHORT_WD_MAP[ET_WEEKDAY_FMT.format(d)] ?? "";
+  }
+  const d = new Date(Date.UTC(time.year, time.month - 1, time.day));
+  return WEEKDAY_ZH[d.getUTCDay()] ?? "";
+}
+
+function formatEtTime(time: Time, isIntraday: boolean): string {
+  const wd = weekdayCharForTime(time, isIntraday);
+  const wdTag = wd ? ` 周${wd}` : "";
+  if (typeof time === "string") return `${time}${wdTag}`;
+  if (typeof time === "number") {
+    const d = new Date(time * 1000);
+    if (!isIntraday) {
+      return `${d.toISOString().slice(0, 10)}${wdTag}`;
     }
     const parts = ET_CROSSHAIR_FMT.formatToParts(d);
     const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-    return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")} ET`;
+    return `${get("year")}-${get("month")}-${get("day")}${wdTag} ${get("hour")}:${get("minute")} ET`;
   }
-  return `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}`;
+  return `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}${wdTag}`;
 }
 
-function formatEtTick(time: Time, isIntraday: boolean): string {
-  if (typeof time === "string") return time.slice(5);
+function parseYearMonthDay(time: Time, isIntraday: boolean): { year: number; month: number; day: number } {
+  if (typeof time === "string") {
+    const m = time.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+    const d = new Date(time);
+    return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+  }
   if (typeof time === "number") {
     const d = new Date(time * 1000);
-    if (!isIntraday) return d.toISOString().slice(5, 10);
-    const hm = ET_TICK_HM_FMT.format(d);
-    if (hm === "04:00" || hm === "09:30") {
-      return `${ET_TICK_DAY_FMT.format(d)} ${hm}`;
+    if (!isIntraday) {
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
     }
-    return hm;
+    const parts = ET_CROSSHAIR_FMT.formatToParts(d);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    return { year: get("year"), month: get("month"), day: get("day") };
   }
-  return `${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}`;
+  return { year: time.year, month: time.month, day: time.day };
+}
+
+function formatEtTick(time: Time, tickMarkType: TickMarkType, isIntraday: boolean): string {
+  const { year, month, day } = parseYearMonthDay(time, isIntraday);
+  if (!isIntraday) {
+    if (tickMarkType === TickMarkType.Year) return `${year}`;
+    if (tickMarkType === TickMarkType.Month) return `${month}月`;
+    return "";
+  }
+  if (tickMarkType === TickMarkType.Year) return `${year}`;
+  if (tickMarkType === TickMarkType.Month) return `${month}月`;
+  if (tickMarkType === TickMarkType.DayOfMonth) return `${month}月${day}日`;
+  if (typeof time === "number") {
+    return ET_TICK_HM_FMT.format(new Date(time * 1000));
+  }
+  return `${month}月`;
 }
 
 function toneClass(tone: "good" | "bad" | "warn" | "info"): string {
@@ -104,6 +166,48 @@ function toneClass(tone: "good" | "bad" | "warn" | "info"): string {
 function fmtLegendPrice(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return v >= 1000 ? v.toFixed(1) : v.toFixed(2);
+}
+
+function fmtHoverMaPrice(v: number): string {
+  if (v >= 1000) return `$${v.toFixed(1)}`;
+  if (v >= 1) return `$${v.toFixed(2)}`;
+  return `$${v.toFixed(4)}`;
+}
+
+type MaLineKey = "ema20" | "ema60" | "ema120" | "ma20" | "ma60" | "ma120";
+
+interface MaLineMeta {
+  key: MaLineKey;
+  label: string;
+  group: "ema" | "ma";
+  strokeColor: string;
+  textColor: string;
+}
+
+const MA_LINE_METAS: readonly MaLineMeta[] = [
+  { key: "ema20", label: "EMA20", group: "ema", strokeColor: DUAL_MA_COLORS.ema20, textColor: "#333333" },
+  { key: "ema60", label: "EMA60", group: "ema", strokeColor: DUAL_MA_COLORS.ema60, textColor: "#DC2626" },
+  { key: "ema120", label: "EMA120", group: "ema", strokeColor: DUAL_MA_COLORS.ema120, textColor: "#0284C7" },
+  { key: "ma20", label: "MA20", group: "ma", strokeColor: DUAL_MA_COLORS.ma20, textColor: "#78716C" },
+  { key: "ma60", label: "MA60", group: "ma", strokeColor: DUAL_MA_COLORS.ma60, textColor: "#D9467A" },
+  { key: "ma120", label: "MA120", group: "ma", strokeColor: DUAL_MA_COLORS.ma120, textColor: "#3B93B8" },
+] as const;
+
+interface HoveredMaItem {
+  key: MaLineKey;
+  label: string;
+  price: number;
+  strokeColor: string;
+  textColor: string;
+  distance: number;
+}
+
+interface HoveredMaTooltipState {
+  x: number;
+  y: number;
+  chartWidth: number;
+  chartHeight: number;
+  items: HoveredMaItem[];
 }
 
 function fmtLegendVol(v: number | null | undefined): string {
@@ -323,61 +427,31 @@ function VrvpHelpButton() {
         <div className="mt-2 space-y-1.5 text-[10.5px] leading-snug">
           <div className="flex items-start gap-2">
             <span
-              className="mt-0.5 inline-block h-2.5 w-3.5 shrink-0 rounded-[2px]"
-              style={{ backgroundColor: "rgba(38, 166, 154, 0.75)" }}
+              className="mt-0.5 inline-block h-2.5 w-3.5 shrink-0 rounded-[2px] border border-[#26A69A]/30"
+              style={{ backgroundColor: "rgba(38, 166, 154, 0.30)" }}
             />
             <div>
-              <span className="font-semibold text-[#141413]">青绿 · 价值区内买量</span>
-              <p className="text-[#6B665C]">70% 核心成交密集区内的上涨成交筹码</p>
+              <span className="font-semibold text-[#141413]">浅青绿 · 70% 核心价值区</span>
+              <p className="text-[#6B665C]">当前可视区间内成交最集中的 70% 核心筹码区</p>
             </div>
           </div>
 
           <div className="flex items-start gap-2">
             <span
-              className="mt-0.5 inline-block h-2.5 w-3.5 shrink-0 rounded-[2px]"
-              style={{ backgroundColor: "rgba(255, 183, 77, 0.60)" }}
+              className="mt-0.5 inline-block h-2.5 w-3.5 shrink-0 rounded-[2px] border border-[#878B94]/30"
+              style={{ backgroundColor: "rgba(135, 139, 148, 0.25)" }}
             />
             <div>
-              <span className="font-semibold text-[#141413]">暖橙 · 价值区内卖量</span>
-              <p className="text-[#6B665C]">70% 核心成交密集区内的下跌抛压筹码</p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2">
-            <span
-              className="mt-0.5 inline-block h-2.5 w-3.5 shrink-0 rounded-[2px]"
-              style={{ backgroundColor: "rgba(120, 123, 134, 0.45)" }}
-            />
-            <div>
-              <span className="font-semibold text-[#141413]">深灰 · 价值区外买量</span>
-              <p className="text-[#6B665C]">70% 价值区之外的上涨成交筹码</p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2">
-            <span
-              className="mt-0.5 inline-block h-2.5 w-3.5 shrink-0 rounded-[2px]"
-              style={{ backgroundColor: "rgba(178, 181, 190, 0.35)" }}
-            />
-            <div>
-              <span className="font-semibold text-[#141413]">浅灰 · 价值区外卖量</span>
-              <p className="text-[#6B665C]">70% 价值区之外的下跌成交筹码</p>
+              <span className="font-semibold text-[#141413]">浅灰 · 价值区外筹码</span>
+              <p className="text-[#6B665C]">70% 核心价值区之外的次要筹码分布区</p>
             </div>
           </div>
 
           <div className="flex items-start gap-2 border-t border-[#F2EFE8] pt-1.5">
-            <span className="mt-1.5 inline-block w-3.5 shrink-0 border-t-[1.5px] border-dashed border-[#EF5350]" />
-            <div>
-              <span className="font-semibold text-[#DC2626]">红虚线 · POC 控制点</span>
-              <p className="text-[#6B665C]">当前可视区成交最密集价位（强支撑/强阻力）</p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2">
             <span className="mt-1.5 inline-block w-3.5 shrink-0 border-t-[1.5px] border-dotted border-[#2962FF]" />
             <div>
               <span className="font-semibold text-[#2563EB]">蓝点线 · VAH / VAL</span>
-              <p className="text-[#6B665C]">70% 价值区上/下沿（可在「指标」里点 VA线 开关）</p>
+              <p className="text-[#6B665C]">70% 价值区上/下沿（可在「指标 → 筹码峰」点 VA线 开关）</p>
             </div>
           </div>
         </div>
@@ -521,7 +595,9 @@ export function DualMaChart({
 }: DualMaChartProps) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const diffContainerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const diffChartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick", Time> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram", Time> | null>(null);
   const emaSeriesRefs = useRef<Array<ISeriesApi<"Line", Time>>>([]);
@@ -531,9 +607,11 @@ export function DualMaChart({
   const drawingsPrimitiveRef = useRef<ChartDrawingsPrimitive | null>(null);
   const savedRangeRef = useRef<LogicalRange | null>(null);
 
-  const [pane1TopPx, setPane1TopPx] = useState<number | null>(null);
   const [legendOpen, setLegendOpen] = useState<boolean>(false);
   const [vrvpProfile, setVrvpProfile] = useState<VrvpProfile | null>(null);
+  const [hoveredMaTip, setHoveredMaTip] = useState<HoveredMaTooltipState | null>(null);
+  const hasHoveredMaTipRef = useRef<boolean>(false);
+  const highlightedMaKeyRef = useRef<MaLineKey | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Sync native browser Fullscreen API state (covers ESC / F11 / browser exit)
@@ -588,8 +666,6 @@ export function DualMaChart({
   const selectedDrawingIdRef = useRef<string | null>(selectedDrawingId);
   selectedDrawingIdRef.current = selectedDrawingId;
   const draftStartRef = useRef<DrawingAnchor | null>(null);
-  const pane1TopPxRef = useRef<number | null>(pane1TopPx);
-  pane1TopPxRef.current = pane1TopPx;
   const dbDrawingsHydratedRef = useRef<boolean>(false);
   const dbSaveTimerRef = useRef<number | null>(null);
 
@@ -817,25 +893,23 @@ export function DualMaChart({
   );
 
   const buildVolumeData = useCallback(
-    (useToc: boolean) =>
+    () =>
       analysis.bars.map((bar, i) => {
-        if (useToc) {
-          const st = analysis.toc[i]?.state ?? "neutral";
-          const color =
-            st === "bull"
-              ? "rgba(41, 171, 135, 0.24)"
-              : st === "bear"
-                ? "rgba(69, 54, 54, 0.20)"
-                : "rgba(178, 181, 190, 0.26)";
-          return { time: bar.time as Time, value: bar.v, color };
-        }
+        const isUp =
+          bar.c > bar.o
+            ? true
+            : bar.c < bar.o
+              ? false
+              : i > 0
+                ? bar.c >= analysis.bars[i - 1].c
+                : true;
         return {
           time: bar.time as Time,
           value: bar.v,
-          color: bar.c >= bar.o ? "rgba(29, 122, 69, 0.24)" : "rgba(196, 30, 22, 0.22)",
+          color: isUp ? "rgba(38, 166, 154, 0.45)" : "rgba(239, 83, 80, 0.45)",
         };
       }),
-    [analysis.bars, analysis.toc],
+    [analysis.bars],
   );
 
   // Build deduplicated series markers
@@ -922,31 +996,27 @@ export function DualMaChart({
 
   const chartHeight = isFocused
     ? effectiveShowDiff120
-      ? 600
-      : 500
+      ? 540
+      : 600
     : effectiveShowDiff120
-      ? 440
-      : 370;
+      ? 350
+      : 390;
+  const diffChartHeight = isFocused ? 116 : 98;
 
-  // Create / rebuild Lightweight Charts instance
+  // Create / rebuild Lightweight Charts instance (+ synced DIFF(120) sub-chart below the fixed date axis!)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || analysis.bars.length === 0) return;
 
     const chart = createChart(el, {
       width: Math.max(200, el.clientWidth),
-      height: chartHeight,
+      height: el.clientHeight > 100 ? el.clientHeight : chartHeight,
       layout: {
         background: { type: ColorType.Solid, color: "#FFFFFF" },
         textColor: "#6B665C",
         fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
         fontSize: 11,
         attributionLogo: false,
-        panes: {
-          separatorColor: "#E6E1D6",
-          separatorHoverColor: "#C6613F",
-          enableResize: true,
-        },
       },
       localization: {
         timeFormatter: (t: Time) => formatEtTime(t, isIntraday),
@@ -969,22 +1039,25 @@ export function DualMaChart({
         },
       },
       rightPriceScale: {
+        mode: PriceScaleMode.Logarithmic,
         borderColor: "#E6E1D6",
-        scaleMargins: { top: 0.08, bottom: showVolumeRef.current ? 0.24 : 0.16 },
+        minimumWidth: 74,
+        scaleMargins: { top: 0.05, bottom: showVolumeRef.current ? 0.14 : 0.07 },
       },
       timeScale: {
         borderColor: "#E6E1D6",
         rightOffset: 8,
-        barSpacing: isFocused ? 11.5 : 8.5,
+        barSpacing: isFocused ? 10.5 : 8.5,
         minBarSpacing: 2,
         timeVisible: isIntraday,
         secondsVisible: false,
-        tickMarkFormatter: (t: Time) => formatEtTick(t, isIntraday),
+        tickMarkFormatter: (t: Time, tickMarkType: TickMarkType) =>
+          formatEtTick(t, tickMarkType, isIntraday),
       },
       handleScroll: {
         mouseWheel: true,
-        pressedMouseMove: true,
-        horzTouchDrag: true,
+        pressedMouseMove: activeToolRef.current === "none",
+        horzTouchDrag: activeToolRef.current === "none",
         vertTouchDrag: false,
       },
       handleScale: {
@@ -1008,7 +1081,7 @@ export function DualMaChart({
 
     candleSeries.setData(buildCandleData(tocEnabled));
 
-    // Volume Histogram overlay at the bottom of Pane 0 (toggled in-place via showVolume)
+    // Volume Histogram overlay at the bottom of main chart (sleek 16% height like TradingView)
     const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" },
       priceScaleId: "dual-ma-vol",
@@ -1017,9 +1090,9 @@ export function DualMaChart({
       priceLineVisible: false,
     });
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.80, bottom: 0 },
+      scaleMargins: { top: 0.84, bottom: 0 },
     });
-    volumeSeries.setData(buildVolumeData(tocEnabled));
+    volumeSeries.setData(buildVolumeData());
     volumeSeriesRef.current = volumeSeries;
 
     const addMaLine = (values: Array<number | null>, color: string, visible: boolean) => {
@@ -1043,18 +1116,43 @@ export function DualMaChart({
     };
 
     // Exact colors & 1px widths from Rule 1, grouped into MA & EMA refs for instant toggle
-    const maLines = [
-      addMaLine(analysis.ma120, DUAL_MA_COLORS.ma120, showMaRef.current),
-      addMaLine(analysis.ma60, DUAL_MA_COLORS.ma60, showMaRef.current),
-      addMaLine(analysis.ma20, DUAL_MA_COLORS.ma20, showMaRef.current),
-    ];
-    const emaLines = [
-      addMaLine(analysis.ema120, DUAL_MA_COLORS.ema120, showEmaRef.current),
-      addMaLine(analysis.ema60, DUAL_MA_COLORS.ema60, showEmaRef.current),
-      addMaLine(analysis.ema20, DUAL_MA_COLORS.ema20, showEmaRef.current),
-    ];
-    maSeriesRefs.current = maLines;
-    emaSeriesRefs.current = emaLines;
+    const maLineByKey: Record<MaLineKey, ISeriesApi<"Line", Time>> = {
+      ma120: addMaLine(analysis.ma120, DUAL_MA_COLORS.ma120, showMaRef.current),
+      ma60: addMaLine(analysis.ma60, DUAL_MA_COLORS.ma60, showMaRef.current),
+      ma20: addMaLine(analysis.ma20, DUAL_MA_COLORS.ma20, showMaRef.current),
+      ema120: addMaLine(analysis.ema120, DUAL_MA_COLORS.ema120, showEmaRef.current),
+      ema60: addMaLine(analysis.ema60, DUAL_MA_COLORS.ema60, showEmaRef.current),
+      ema20: addMaLine(analysis.ema20, DUAL_MA_COLORS.ema20, showEmaRef.current),
+    };
+    maSeriesRefs.current = [maLineByKey.ma120, maLineByKey.ma60, maLineByKey.ma20];
+    emaSeriesRefs.current = [maLineByKey.ema120, maLineByKey.ema60, maLineByKey.ema20];
+
+    highlightedMaKeyRef.current = null;
+    let applyingHighlight = false;
+    const setHighlightedMa = (nextKey: MaLineKey | null) => {
+      if (highlightedMaKeyRef.current === nextKey) return;
+      const prevKey = highlightedMaKeyRef.current;
+      highlightedMaKeyRef.current = nextKey;
+      applyingHighlight = true;
+      try {
+        if (prevKey) {
+          maLineByKey[prevKey].applyOptions({ lineWidth: 1 });
+        }
+        if (nextKey) {
+          maLineByKey[nextKey].applyOptions({ lineWidth: 2 });
+        }
+      } finally {
+        applyingHighlight = false;
+      }
+    };
+
+    const clearHoveredMa = () => {
+      setHighlightedMa(null);
+      if (hasHoveredMaTipRef.current) {
+        hasHoveredMaTipRef.current = false;
+        setHoveredMaTip(null);
+      }
+    };
 
     if (seriesMarkers.length > 0) {
       createSeriesMarkers(candleSeries, seriesMarkers);
@@ -1102,37 +1200,88 @@ export function DualMaChart({
     candleSeries.attachPrimitive(drawingsPrimitive);
     drawingsPrimitiveRef.current = drawingsPrimitive;
 
-    // Sub-pane (Pane 1): DIFF(120) only on Daily (1d) & Weekly (1wk)
-    if (effectiveShowDiff120) {
-      const diffSeries = chart.addSeries(
-        HistogramSeries,
-        {
-          priceFormat: {
-            type: "custom",
-            formatter: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`,
-          },
-          base: 0,
-          lastValueVisible: true,
-          priceLineVisible: false,
+    // Dedicated synchronized DIFF(120) sub-chart placed BELOW the fixed date+weekday axis!
+    let diffChart: IChartApi | null = null;
+    let diffSeries: ISeriesApi<"Histogram", Time> | null = null;
+    const diffEl = diffContainerRef.current;
+    if (effectiveShowDiff120 && diffEl) {
+      diffChart = createChart(diffEl, {
+        width: Math.max(200, diffEl.clientWidth),
+        height: diffChartHeight,
+        layout: {
+          background: { type: ColorType.Solid, color: "#FFFFFF" },
+          textColor: "#6B665C",
+          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
+          fontSize: 10.5,
+          attributionLogo: false,
         },
-        1,
-      );
+        grid: {
+          vertLines: { color: "rgba(230, 225, 214, 0.50)" },
+          horzLines: { color: "rgba(230, 225, 214, 0.45)" },
+        },
+        crosshair: {
+          mode: CrosshairMode.Normal,
+          vertLine: {
+            color: "rgba(138, 131, 119, 0.42)",
+            width: 1,
+            labelVisible: false,
+          },
+          horzLine: {
+            color: "rgba(138, 131, 119, 0.35)",
+            width: 1,
+            labelBackgroundColor: "#3A3832",
+          },
+        },
+        rightPriceScale: {
+          borderColor: "#E6E1D6",
+          minimumWidth: 74,
+          scaleMargins: { top: 0.16, bottom: 0.14 },
+        },
+        timeScale: {
+          visible: false,
+          rightOffset: 8,
+          barSpacing: isFocused ? 10.5 : 8.5,
+          minBarSpacing: 2,
+        },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: true,
+          vertTouchDrag: false,
+        },
+        handleScale: {
+          axisPressedMouseMove: true,
+          mouseWheel: true,
+          pinch: true,
+        },
+      });
 
-      const diffData = analysis.bars
-        .map((bar, i) => {
-          const v = analysis.diff120[i];
-          if (v == null || !Number.isFinite(v)) return null;
-          const color =
-            v <= -50
-              ? "#C6613F"
-              : v >= 50
-                ? "#D97706"
-                : v >= 0
-                  ? "rgba(41, 171, 135, 0.72)"
-                  : "rgba(91, 155, 213, 0.78)";
-          return { time: bar.time as Time, value: v, color };
-        })
-        .filter((item): item is { time: Time; value: number; color: string } => item !== null);
+      diffSeries = diffChart.addSeries(HistogramSeries, {
+        priceFormat: {
+          type: "custom",
+          formatter: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`,
+        },
+        base: 0,
+        lastValueVisible: true,
+        priceLineVisible: false,
+      });
+
+      // Keep 1:1 logical index alignment with main chart using whitespace points where diff120 is null
+      const diffData = analysis.bars.map((bar, i) => {
+        const v = analysis.diff120[i];
+        if (v == null || !Number.isFinite(v)) {
+          return { time: bar.time as Time };
+        }
+        const color =
+          v <= -50
+            ? "#C6613F"
+            : v >= 50
+              ? "#D97706"
+              : v >= 0
+                ? "rgba(41, 171, 135, 0.72)"
+                : "rgba(91, 155, 213, 0.78)";
+        return { time: bar.time as Time, value: v, color };
+      });
 
       diffSeries.setData(diffData);
 
@@ -1160,44 +1309,44 @@ export function DualMaChart({
         axisLabelVisible: true,
         title: "-50%",
       });
-
-      const panes = chart.panes();
-      if (panes.length >= 2) {
-        panes[0].setStretchFactor(3.2);
-        panes[1].setStretchFactor(1.0);
-        panes[1].priceScale("right").applyOptions({
-          borderColor: "#E6E1D6",
-          scaleMargins: { top: 0.14, bottom: 0.14 },
-        });
-        const h0 = panes[0].getHeight();
-        setPane1TopPx(h0 > 0 ? h0 : Math.round(chartHeight * 0.72));
-      }
-    } else {
-      setPane1TopPx(null);
     }
 
     chartRef.current = chart;
+    diffChartRef.current = diffChart;
     candleSeriesRef.current = candleSeries;
     primitiveRef.current = primitive;
     vrvpPrimitiveRef.current = vrvpPrimitive;
 
-    if (savedRangeRef.current) {
-      chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
-    } else {
-      const total = analysis.bars.length;
-      const visibleBars = isFocused ? 105 : 82;
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, total - visibleBars),
-        to: total + 6,
-      });
-    }
+    const initialRange = (savedRangeRef.current ?? {
+      from: Math.max(0, analysis.bars.length - (isFocused ? 105 : 82)),
+      to: analysis.bars.length + 6,
+    }) as LogicalRange;
+    chart.timeScale().setVisibleLogicalRange(initialRange);
+    diffChart?.timeScale().setVisibleLogicalRange(initialRange);
     vrvpPrimitive.updateAllViews();
 
+    let syncingRange = false;
     const handleVisibleRangeChange = (range: LogicalRange | null) => {
-      if (range) savedRangeRef.current = range;
+      if (!range) return;
+      savedRangeRef.current = range;
       vrvpPrimitive.updateAllViews();
+      if (diffChart && !syncingRange) {
+        syncingRange = true;
+        diffChart.timeScale().setVisibleLogicalRange(range);
+        syncingRange = false;
+      }
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+
+    const handleDiffVisibleRangeChange = (range: LogicalRange | null) => {
+      if (!range || syncingRange) return;
+      syncingRange = true;
+      savedRangeRef.current = range;
+      chart.timeScale().setVisibleLogicalRange(range);
+      vrvpPrimitive.updateAllViews();
+      syncingRange = false;
+    };
+    diffChart?.timeScale().subscribeVisibleLogicalRangeChange(handleDiffVisibleRangeChange);
 
     // Drag guard so panning never triggers double-click pin/unpin
     let pointerDown: { x: number; y: number } | null = null;
@@ -1217,7 +1366,7 @@ export function DualMaChart({
       const rect = el.getBoundingClientRect();
       const localX = event.clientX - rect.left;
       const localY = event.clientY - rect.top;
-      const maxPane0Y = pane1TopPxRef.current ?? rect.height;
+      const maxPane0Y = Math.max(0, rect.height - 28);
 
       // Drawing tools interaction (Futu-style):
       // - hline: hover preview follows cursor -> 1 click fixes it in place
@@ -1324,7 +1473,7 @@ export function DualMaChart({
         const drag = editingDrag;
         const rect = el.getBoundingClientRect();
         const localX = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-        const localY = Math.max(0, Math.min(pane1TopPxRef.current ?? rect.height, event.clientY - rect.top));
+        const localY = Math.max(0, Math.min(Math.max(0, rect.height - 28), event.clientY - rect.top));
         if (drag.part === "p1" || drag.part === "p2") {
           const nextAnchor = drawingsPrimitive.pointToAnchor(localX, localY);
           if (nextAnchor) {
@@ -1362,7 +1511,7 @@ export function DualMaChart({
       if (tool !== "none") {
         const rect = el.getBoundingClientRect();
         const inX = event.clientX >= rect.left && event.clientX <= rect.right;
-        const maxPane0Y = pane1TopPxRef.current ?? rect.height;
+        const maxPane0Y = Math.max(0, rect.height - 28);
         const rawY = event.clientY - rect.top;
         const inPane0 = inX && rawY >= 0 && rawY <= maxPane0Y;
 
@@ -1452,7 +1601,7 @@ export function DualMaChart({
         if (dragDist >= 6) {
           const rect = el.getBoundingClientRect();
           const localX = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-          const localY = Math.max(0, Math.min(pane1TopPxRef.current ?? rect.height, event.clientY - rect.top));
+          const localY = Math.max(0, Math.min(Math.max(0, rect.height - 28), event.clientY - rect.top));
           const p2 = drawingsPrimitive.pointToAnchor(localX, localY) ?? p1;
           const created: ChartDrawing = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1477,15 +1626,11 @@ export function DualMaChart({
         const rect = el.getBoundingClientRect();
         const localX = event.clientX - rect.left;
         const localY = event.clientY - rect.top;
-        const maxPane0Y = pane1TopPxRef.current ?? rect.height;
+        const maxPane0Y = Math.max(0, rect.height - 28);
         if (localX >= 0 && localX <= rect.width && localY >= 0 && localY <= maxPane0Y) {
           const hitId = drawingsPrimitive.findHitDrawingId(localX, localY, 8);
           setSelectedDrawingId(hitId);
         }
-      }
-      if (effectiveShowDiff120 && chart.panes().length >= 2) {
-        const h0 = chart.panes()[0].getHeight();
-        if (h0 > 0) setPane1TopPx(h0);
       }
     };
 
@@ -1516,13 +1661,22 @@ export function DualMaChart({
 
     const handleMouseLeave = () => {
       lastCrosshairIdxRef.current = null;
+      clearHoveredMa();
       if (syncedPinnedMsRef.current !== null) return;
       onSyncHoverMsRef.current(null);
     };
 
+    let syncingCrosshair = false;
     chart.subscribeCrosshairMove((param) => {
+      if (applyingHighlight) return;
       if (!param.point || param.point.x < 0 || param.point.y < 0) {
         lastCrosshairIdxRef.current = null;
+        clearHoveredMa();
+        if (diffChart && !syncingCrosshair) {
+          syncingCrosshair = true;
+          diffChart.clearCrosshairPosition();
+          syncingCrosshair = false;
+        }
         if (syncedPinnedMsRef.current === null) {
           onSyncHoverMsRef.current(null);
         }
@@ -1538,6 +1692,109 @@ export function DualMaChart({
       }
       lastCrosshairIdxRef.current = idx;
 
+      // Detect mouse hovering over any visible EMA / MA line (interpolated pixel hit-test)
+      const curAnalysis = analysisRef.current;
+      const paneHeight = el.clientHeight;
+      const paneWidth = el.clientWidth;
+      if (
+        idx != null &&
+        activeToolRef.current === "none" &&
+        editingDrag === null &&
+        pointerDown === null &&
+        param.point.y >= 0 &&
+        param.point.y <= Math.max(0, paneHeight - 28)
+      ) {
+        const fracLogical = chart.timeScale().coordinateToLogical(param.point.x);
+        if (
+          fracLogical != null &&
+          fracLogical >= -0.4 &&
+          fracLogical <= curAnalysis.bars.length - 1 + 0.4
+        ) {
+          const i0 = Math.floor(fracLogical);
+          const i1 = Math.ceil(fracLogical);
+          const t = fracLogical - i0;
+          const hits: HoveredMaItem[] = [];
+          const HIT_PX = 8;
+
+          for (const meta of MA_LINE_METAS) {
+            if (meta.group === "ema" && !showEmaRef.current) continue;
+            if (meta.group === "ma" && !showMaRef.current) continue;
+
+            const seriesVals = curAnalysis[meta.key];
+            const valAtIdx = seriesVals[idx];
+            if (valAtIdx == null || !Number.isFinite(valAtIdx)) continue;
+
+            let lineY: number | null = null;
+            if (
+              i0 >= 0 &&
+              i1 < curAnalysis.bars.length &&
+              seriesVals[i0] != null &&
+              Number.isFinite(seriesVals[i0]) &&
+              seriesVals[i1] != null &&
+              Number.isFinite(seriesVals[i1])
+            ) {
+              const y0 = candleSeries.priceToCoordinate(seriesVals[i0]!);
+              const y1 = candleSeries.priceToCoordinate(seriesVals[i1]!);
+              if (y0 != null && y1 != null) {
+                lineY = y0 + (y1 - y0) * t;
+              }
+            }
+            if (lineY == null) {
+              const directY = candleSeries.priceToCoordinate(valAtIdx);
+              if (directY != null) lineY = directY;
+            }
+            if (lineY == null || !Number.isFinite(lineY)) continue;
+
+            const dist = Math.abs(param.point.y - lineY);
+            if (dist <= HIT_PX) {
+              hits.push({
+                key: meta.key,
+                label: meta.label,
+                price: valAtIdx,
+                strokeColor: meta.strokeColor,
+                textColor: meta.textColor,
+                distance: dist,
+              });
+            }
+          }
+
+          if (hits.length > 0) {
+            hits.sort((a, b) => a.distance - b.distance);
+            setHighlightedMa(hits[0].key);
+            hasHoveredMaTipRef.current = true;
+            setHoveredMaTip({
+              x: param.point.x,
+              y: param.point.y,
+              chartWidth: paneWidth,
+              chartHeight: paneHeight,
+              items: hits,
+            });
+          } else {
+            clearHoveredMa();
+          }
+        } else {
+          clearHoveredMa();
+        }
+      } else {
+        clearHoveredMa();
+      }
+
+      if (diffChart && diffSeries && !syncingCrosshair) {
+        syncingCrosshair = true;
+        const cur = analysisRef.current;
+        if (idx != null && cur.bars[idx]) {
+          const dv = cur.diff120[idx];
+          if (dv != null && Number.isFinite(dv)) {
+            diffChart.setCrosshairPosition(dv, cur.bars[idx].time as Time, diffSeries);
+          } else {
+            diffChart.clearCrosshairPosition();
+          }
+        } else {
+          diffChart.clearCrosshairPosition();
+        }
+        syncingCrosshair = false;
+      }
+
       if (syncedPinnedMsRef.current !== null) return;
 
       const cur = analysisRef.current;
@@ -1545,6 +1802,31 @@ export function DualMaChart({
         onSyncHoverMsRef.current(barToSyncMs(cur.bars[idx], cur.timeframe));
       } else {
         onSyncHoverMsRef.current(null);
+      }
+    });
+
+    diffChart?.subscribeCrosshairMove((param) => {
+      if (syncingCrosshair) return;
+      if (!param.point || param.point.x < 0 || param.point.y < 0) {
+        syncingCrosshair = true;
+        chart.clearCrosshairPosition();
+        syncingCrosshair = false;
+        if (syncedPinnedMsRef.current === null) onSyncHoverMsRef.current(null);
+        return;
+      }
+      let idx = resolveIdxFromTime(param.time);
+      if (idx == null && param.logical != null) {
+        const rounded = Math.round(param.logical);
+        if (rounded >= 0 && rounded < analysisRef.current.bars.length) idx = rounded;
+      }
+      const cur = analysisRef.current;
+      if (idx != null && cur.bars[idx]) {
+        syncingCrosshair = true;
+        chart.setCrosshairPosition(cur.bars[idx].c, cur.bars[idx].time as Time, candleSeries);
+        syncingCrosshair = false;
+        if (syncedPinnedMsRef.current === null) {
+          onSyncHoverMsRef.current(barToSyncMs(cur.bars[idx], cur.timeframe));
+        }
       }
     });
 
@@ -1595,10 +1877,7 @@ export function DualMaChart({
         const height = Math.floor(entry.contentRect.height);
         if (width > 0 && height > 0) {
           chart.applyOptions({ width, height });
-          if (effectiveShowDiff120 && chart.panes().length >= 2) {
-            const h0 = chart.panes()[0].getHeight();
-            if (h0 > 0) setPane1TopPx(h0);
-          }
+          diffChart?.applyOptions({ width, height: diffChartHeight });
         }
       }
     });
@@ -1606,6 +1885,7 @@ export function DualMaChart({
 
     return () => {
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+      diffChart?.timeScale().unsubscribeVisibleLogicalRangeChange(handleDiffVisibleRangeChange);
       el.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
@@ -1613,8 +1893,10 @@ export function DualMaChart({
       el.removeEventListener("dblclick", handleDblClick);
       el.removeEventListener("contextmenu", handleContextMenu);
       observer.disconnect();
+      diffChart?.remove();
       chart.remove();
       chartRef.current = null;
+      diffChartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       maSeriesRefs.current = [];
@@ -1622,36 +1904,55 @@ export function DualMaChart({
       primitiveRef.current = null;
       vrvpPrimitiveRef.current = null;
       drawingsPrimitiveRef.current = null;
+      hasHoveredMaTipRef.current = false;
+      setHoveredMaTip(null);
     };
     // Intentionally omit tocEnabled, showEma, showMa, rayVisibility so toggling updates in-place cleanly
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analysis, chartHeight, effectiveShowDiff120, isFocused, isIntraday, seriesMarkers]);
+  }, [analysis, chartHeight, diffChartHeight, effectiveShowDiff120, isFocused, isIntraday, seriesMarkers]);
 
-  // Update TOC candle & volume colors in-place
+  // Update TOC candle colors in-place (volume stays classic green/red by up/down)
   useEffect(() => {
     if (!candleSeriesRef.current || analysis.bars.length === 0) return;
     candleSeriesRef.current.setData(buildCandleData(tocEnabled));
-    volumeSeriesRef.current?.setData(buildVolumeData(tocEnabled));
-  }, [analysis.bars.length, buildCandleData, buildVolumeData, tocEnabled]);
+  }, [analysis.bars.length, buildCandleData, tocEnabled]);
 
   // Toggle Volume overlay visibility & bottom headroom in-place without recreating chart
   useEffect(() => {
     volumeSeriesRef.current?.applyOptions({ visible: showVolume });
     chartRef.current?.priceScale("right").applyOptions({
-      scaleMargins: { top: 0.08, bottom: showVolume ? 0.24 : 0.16 },
+      scaleMargins: { top: 0.05, bottom: showVolume ? 0.14 : 0.07 },
     });
   }, [showVolume]);
 
   // Toggle EMA / MA lines in-place without recreating chart
   useEffect(() => {
     for (const line of emaSeriesRefs.current) {
-      line.applyOptions({ visible: showEma });
+      line.applyOptions({ visible: showEma, lineWidth: 1 });
+    }
+    if (!showEma) {
+      if (highlightedMaKeyRef.current?.startsWith("ema")) {
+        highlightedMaKeyRef.current = null;
+      }
+      if (hasHoveredMaTipRef.current) {
+        hasHoveredMaTipRef.current = false;
+        setHoveredMaTip(null);
+      }
     }
   }, [showEma]);
 
   useEffect(() => {
     for (const line of maSeriesRefs.current) {
-      line.applyOptions({ visible: showMa });
+      line.applyOptions({ visible: showMa, lineWidth: 1 });
+    }
+    if (!showMa) {
+      if (highlightedMaKeyRef.current?.startsWith("ma")) {
+        highlightedMaKeyRef.current = null;
+      }
+      if (hasHoveredMaTipRef.current) {
+        hasHoveredMaTipRef.current = false;
+        setHoveredMaTip(null);
+      }
     }
   }, [showMa]);
 
@@ -2584,7 +2885,7 @@ export function DualMaChart({
                         <span
                           className="font-semibold tabular-nums"
                           style={{
-                            color: refBar && refBar.c >= refBar.o ? "#177E61" : "#6B665C",
+                            color: refBar && refBar.c >= refBar.o ? "#177E61" : "#C41E16",
                           }}
                         >
                           {fmtLegendVol(refBar?.v)}
@@ -2660,51 +2961,93 @@ export function DualMaChart({
               )}
             </div>
 
-            {/* Floating DIFF(120) TradingView-style Legend Row inside Pane 1 (Daily & Weekly only, with Eye toggle) */}
-            {effectiveShowDiff120 && pane1TopPx != null ? (
-              <div
-                onPointerDown={stopChartPointer}
-                onDoubleClick={stopChartPointer}
-                className="pointer-events-auto absolute left-2 z-15 inline-flex h-[20px] items-center gap-1.5 rounded border border-[#E6E1D6]/85 bg-white/88 px-1.5 text-[10.5px] font-semibold tabular-nums shadow-2xs backdrop-blur-[2px] transition-colors hover:border-[#C6613F]/40 hover:bg-white"
-                style={{ top: pane1TopPx + 6 }}
-              >
-                <button
-                  type="button"
-                  onClick={onToggleDiff120}
-                  title="隐藏 DIFF(120) 乖离率副图"
-                  className="inline-flex items-center text-[#6B665C] transition-colors hover:text-[#141413]"
-                >
-                  <EyeIcon visible={true} />
-                </button>
-                <span className="text-[#6B665C]">
-                  DIFF(120){refBar ? ` · ${refBar.label}` : ""}
-                </span>
-                <span
-                  className={
-                    refDiff120 == null
-                      ? "text-[#8A8377]"
-                      : refDiff120 <= -50
-                        ? "text-[#C6613F]"
-                        : refDiff120 >= 50
-                          ? "text-[#B45309]"
-                          : refDiff120 >= 0
-                            ? "text-[#177E61]"
-                            : "text-[#0369A1]"
+            {/* Floating Hover Tooltip when cursor moves onto any visible EMA / MA line */}
+            {hoveredMaTip && hoveredMaTip.items.length > 0 ? (() => {
+              const flipLeft = hoveredMaTip.x > hoveredMaTip.chartWidth - 230;
+              const estHeight = 14 + hoveredMaTip.items.length * 22;
+              const top = Math.max(
+                8,
+                Math.min(
+                  Math.max(8, hoveredMaTip.chartHeight - 34 - estHeight),
+                  Math.round(hoveredMaTip.y - estHeight / 2),
+                ),
+              );
+              return (
+                <div
+                  className="pointer-events-none absolute z-20 rounded-lg border border-[#E6E1D6] bg-white/95 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(20,20,19,0.12)] backdrop-blur-xs select-none"
+                  style={
+                    flipLeft
+                      ? { top, right: Math.max(8, Math.round(hoveredMaTip.chartWidth - hoveredMaTip.x + 14)) }
+                      : { top, left: Math.round(hoveredMaTip.x + 14) }
                   }
                 >
-                  {refDiff120 != null ? `${refDiff120 >= 0 ? "+" : ""}${refDiff120.toFixed(2)}%` : "—"}
-                </span>
-                {refDiff120 != null && refDiff120 <= -50 ? (
-                  <span className="text-[10px] font-bold text-[#C6613F]">严重超跌</span>
-                ) : null}
-              </div>
-            ) : null}
+                  <div className="flex flex-col gap-1">
+                    {hoveredMaTip.items.map((item) => (
+                      <div key={item.key} className="flex items-center justify-between gap-3 text-[11.5px] leading-tight">
+                        <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: item.textColor }}>
+                          <span
+                            className="inline-block h-[2.5px] w-3 rounded-full ring-1 ring-black/8"
+                            style={{ backgroundColor: item.strokeColor }}
+                          />
+                          <span>{item.label}</span>
+                        </span>
+                        <span className="font-bold tabular-nums text-[#141413]">
+                          {fmtHoverMaPrice(item.price)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })() : null}
           </>
         )}
       </div>
 
+      {/* Independent Synchronized DIFF(120) Sub-Chart strictly BELOW the fixed Date + Weekday Axis */}
+      {analysis.bars.length > 0 && effectiveShowDiff120 ? (
+        <div className="relative w-full shrink-0 border-t border-[#E6E1D6] bg-white">
+          <div ref={diffContainerRef} className="w-full select-none" style={{ height: diffChartHeight }} />
+          <div
+            onPointerDown={stopChartPointer}
+            onDoubleClick={stopChartPointer}
+            className="pointer-events-auto absolute top-1.5 left-2 z-15 inline-flex h-[20px] items-center gap-1.5 rounded border border-[#E6E1D6]/85 bg-white/90 px-1.5 text-[10.5px] font-semibold tabular-nums shadow-2xs backdrop-blur-[2px] transition-colors hover:border-[#C6613F]/40 hover:bg-white"
+          >
+            <button
+              type="button"
+              onClick={onToggleDiff120}
+              title="隐藏 DIFF(120) 乖离率副图"
+              className="inline-flex items-center text-[#6B665C] transition-colors hover:text-[#141413]"
+            >
+              <EyeIcon visible={true} />
+            </button>
+            <span className="text-[#6B665C]">
+              DIFF(120){refBar ? ` · ${formatEtTime(refBar.time as Time, isIntraday)}` : ""}
+            </span>
+            <span
+              className={
+                refDiff120 == null
+                  ? "text-[#8A8377]"
+                  : refDiff120 <= -50
+                    ? "text-[#C6613F]"
+                    : refDiff120 >= 50
+                      ? "text-[#B45309]"
+                      : refDiff120 >= 0
+                        ? "text-[#177E61]"
+                        : "text-[#0369A1]"
+              }
+            >
+              {refDiff120 != null ? `${refDiff120 >= 0 ? "+" : ""}${refDiff120.toFixed(2)}%` : "—"}
+            </span>
+            {refDiff120 != null && refDiff120 <= -50 ? (
+              <span className="text-[10px] font-bold text-[#C6613F]">严重超跌</span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {/* Compact Legend Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-[#F2EFE8] bg-[#FAF9F5]/60 px-4 py-1.5 text-[10.5px] text-[#8A8377]">
+      <div className={`flex flex-wrap items-center justify-between gap-2 border-t border-[#F2EFE8] bg-[#FAF9F5]/60 px-4 py-1.5 text-[10.5px] text-[#8A8377] ${isFullscreen ? "" : "rounded-b-2xl"}`}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {showEma ? (
             <>
@@ -2734,9 +3077,12 @@ export function DualMaChart({
           ) : null}
           {!showEma && !showMa ? <span>已隐藏 EMA 与 MA 均线</span> : null}
         </div>
-        {effectiveShowDiff120 ? (
-          <span>副图：DIFF(120) 乖离率（悬停实时显示数值）</span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {effectiveShowDiff120 ? (
+            <span className="hidden sm:inline">副图：DIFF(120) 乖离率</span>
+          ) : null}
+          <span>对数坐标</span>
+        </div>
       </div>
     </section>
   );

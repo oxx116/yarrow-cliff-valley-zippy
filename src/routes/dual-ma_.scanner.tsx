@@ -15,6 +15,7 @@ import {
   scanDualMaDatabase,
   type DualMaScannerItem,
   type DualMaScannerPayload,
+  type ScannerTimeframe,
 } from "@/lib/dual-ma-scanner";
 import {
   readSearchParam,
@@ -29,6 +30,7 @@ export const Route = createFileRoute("/dual-ma_/scanner")({
 type FilterRuleWithId = MaCrossFilterRule & { id: string };
 type MatchLogic = "and" | "or";
 type SortMode = "recent" | "tight" | "ticker";
+type TimeframeFilter = "all" | ScannerTimeframe;
 
 const PRESET_RULES: Array<{ label: string; fast: MaLineKey; slow: MaLineKey; direction: CrossDirection; tone: "up" | "down" }> = [
   { label: "EMA20 上穿 EMA60", fast: "EMA20", slow: "EMA60", direction: "up", tone: "up" },
@@ -40,17 +42,32 @@ const PRESET_RULES: Array<{ label: string; fast: MaLineKey; slow: MaLineKey; dir
   { label: "EMA60 下穿 EMA120", fast: "EMA60", slow: "EMA120", direction: "down", tone: "down" },
 ];
 
-// Canonical fast->slow pairs displayed in the "Other Recent Crosses" overview board
-const KEY_OTHER_PAIRS: Array<{ fast: MaLineKey; slow: MaLineKey; direction: CrossDirection }> = [
+// Canonical fast->slow pairs split cleanly into Golden Cross vs Death Cross overview boards
+const KEY_OTHER_GOLDEN_PAIRS: Array<{ fast: MaLineKey; slow: MaLineKey; direction: CrossDirection }> = [
   { fast: "EMA60", slow: "EMA120", direction: "up" },
   { fast: "MA60", slow: "MA120", direction: "up" },
   { fast: "EMA20", slow: "EMA120", direction: "up" },
   { fast: "MA20", slow: "MA120", direction: "up" },
-  { fast: "MA20", slow: "MA60", direction: "down" },
+];
+
+const KEY_OTHER_DEATH_PAIRS: Array<{ fast: MaLineKey; slow: MaLineKey; direction: CrossDirection }> = [
   { fast: "EMA20", slow: "EMA60", direction: "down" },
+  { fast: "MA20", slow: "MA60", direction: "down" },
   { fast: "EMA60", slow: "EMA120", direction: "down" },
   { fast: "MA60", slow: "MA120", direction: "down" },
+  { fast: "EMA20", slow: "EMA120", direction: "down" },
+  { fast: "MA20", slow: "MA120", direction: "down" },
 ];
+
+const OTHER_GOLDEN_RULES: FilterRuleWithId[] = KEY_OTHER_GOLDEN_PAIRS.map((p) => ({
+  id: ruleIdOf(p.fast, p.direction, p.slow),
+  ...p,
+}));
+
+const OTHER_DEATH_RULES: FilterRuleWithId[] = KEY_OTHER_DEATH_PAIRS.map((p) => ({
+  id: ruleIdOf(p.fast, p.direction, p.slow),
+  ...p,
+}));
 
 const LINE_ORDER: Record<MaLineKey, number> = {
   EMA20: 1,
@@ -71,10 +88,19 @@ function directionLabel(dir: CrossDirection | "both"): string {
   return "上穿/下穿";
 }
 
-function formatDaysAgo(daysAgo: number, on: string): string {
+function formatBarsAgo(barsAgo: number, on: string, timeframe: ScannerTimeframe): string {
   const shortDate = on ? on.slice(5) : "";
-  if (daysAgo <= 0) return shortDate ? `最新 (${shortDate})` : "最新";
-  return shortDate ? `${daysAgo}天前 (${shortDate})` : `${daysAgo}天前`;
+  if (timeframe === "1wk") {
+    if (barsAgo <= 0) return shortDate ? `本周 (${shortDate})` : "本周";
+    return shortDate ? `${barsAgo}周前 (${shortDate})` : `${barsAgo}周前`;
+  }
+  if (barsAgo <= 0) return shortDate ? `最新 (${shortDate})` : "最新";
+  return shortDate ? `${barsAgo}天前 (${shortDate})` : `${barsAgo}天前`;
+}
+
+function formatShortBarsAgo(barsAgo: number, timeframe: ScannerTimeframe): string {
+  if (timeframe === "1wk") return barsAgo <= 0 ? "本周" : `${barsAgo}周前`;
+  return barsAgo <= 0 ? "最新" : `${barsAgo}天前`;
 }
 
 function formatMoney(v: number): string {
@@ -114,6 +140,10 @@ function CollapsibleBoard({
   title,
   subtitle,
   count,
+  dailyCount,
+  weeklyCount,
+  weeklyLoading,
+  tfFilter,
   accentColor,
   defaultOpen = true,
   rightSlot,
@@ -123,6 +153,10 @@ function CollapsibleBoard({
   title: string;
   subtitle: string;
   count: number;
+  dailyCount?: number;
+  weeklyCount?: number;
+  weeklyLoading?: boolean;
+  tfFilter?: TimeframeFilter;
   accentColor: string;
   defaultOpen?: boolean;
   rightSlot?: ReactNode;
@@ -130,6 +164,8 @@ function CollapsibleBoard({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const showSplitBadges = tfFilter === "all" && dailyCount != null && weeklyCount != null;
+  const keepOpenForWeeklyLoad = Boolean(weeklyLoading && tfFilter !== "1d");
   return (
     <section className="rounded-2xl border border-[#E6E1D6] bg-white shadow-[0_6px_22px_rgba(20,20,19,0.025)]">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
@@ -161,8 +197,18 @@ function CollapsibleBoard({
           </div>
         </button>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {rightSlot}
+          {showSplitBadges ? (
+            <div className="hidden items-center gap-1.5 text-[11px] font-semibold tabular-nums sm:inline-flex">
+              <span className="rounded-full border border-[#E6E1D6] bg-[#FAF9F5] px-2 py-0.5 text-[#6B665C]">
+                日K {dailyCount}
+              </span>
+              <span className="rounded-full border border-[#F5D0C3] bg-[#FDF2EE] px-2 py-0.5 text-[#C6613F]">
+                周K {weeklyLoading && weeklyCount === 0 ? "…" : weeklyCount}
+              </span>
+            </div>
+          ) : null}
           <span className="inline-flex min-w-[28px] items-center justify-center rounded-full border border-[#E6E1D6] bg-[#FAF9F5] px-2.5 py-0.5 text-xs font-bold tabular-nums text-[#141413]">
             {count}
           </span>
@@ -171,7 +217,7 @@ function CollapsibleBoard({
 
       {open ? (
         <div className="border-t border-[#F2EFE8] px-5 py-4">
-          {count === 0 ? (
+          {count === 0 && !keepOpenForWeeklyLoad ? (
             <div className="rounded-xl border border-dashed border-[#E6E1D6] bg-[#FAF9F5]/60 px-4 py-7 text-center text-xs text-[#8A8377]">
               {emptyText}
             </div>
@@ -181,6 +227,165 @@ function CollapsibleBoard({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function FrameSubGroup<T>({
+  label,
+  badgeTone,
+  extraTag,
+  entries,
+  loading,
+  emptyText,
+  renderItem,
+}: {
+  label: string;
+  badgeTone: "daily" | "weekly";
+  extraTag?: string;
+  entries: T[];
+  loading?: boolean;
+  emptyText: string;
+  renderItem: (entry: T) => ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  const pillCls =
+    badgeTone === "weekly"
+      ? "border-[#F5D0C3] bg-[#FDF2EE] text-[#C6613F]"
+      : "border-[#E6E1D6] bg-[#FAF9F5] text-[#6B665C]";
+  const dotColor = badgeTone === "weekly" ? "#C6613F" : "#6B665C";
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums transition-colors hover:opacity-85 ${pillCls}`}
+        >
+          <span className="inline-block size-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
+          <span>{label}</span>
+          <span>{loading && entries.length === 0 ? "…" : entries.length}</span>
+          <svg
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+            className={`size-3 transition-transform ${open ? "rotate-180" : ""}`}
+          >
+            <path
+              d="M4 6l4 4 4-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+        {extraTag ? (
+          <span className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
+            {extraTag}
+          </span>
+        ) : null}
+        {loading ? (
+          <span className="text-[11px] text-[#8A8377]">正在拉取周 K 历史数据…</span>
+        ) : null}
+      </div>
+
+      {open ? (
+        entries.length > 0 ? (
+          <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {entries.map(renderItem)}
+          </div>
+        ) : loading ? (
+          <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-36 animate-pulse rounded-2xl border border-[#E6E1D6] bg-[#FAF9F5]/70 p-4"
+              />
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2.5 text-xs text-[#8A8377]">{emptyText}</p>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+function FrameSplitBoardBody<T>({
+  tfFilter,
+  dailyEntries,
+  weeklyEntries,
+  weeklyLoading,
+  dailyEmptyText,
+  weeklyEmptyText,
+  weeklyExtraTag,
+  renderItem,
+}: {
+  tfFilter: TimeframeFilter;
+  dailyEntries: T[];
+  weeklyEntries: T[];
+  weeklyLoading: boolean;
+  dailyEmptyText: string;
+  weeklyEmptyText: string;
+  weeklyExtraTag?: string;
+  renderItem: (entry: T) => ReactNode;
+}) {
+  if (tfFilter === "1d") {
+    return (
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {dailyEntries.map(renderItem)}
+      </div>
+    );
+  }
+  if (tfFilter === "1wk") {
+    if (weeklyLoading && weeklyEntries.length === 0) {
+      return (
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-36 animate-pulse rounded-2xl border border-[#E6E1D6] bg-[#FAF9F5]/70 p-4"
+            />
+          ))}
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-2.5">
+        {weeklyExtraTag && weeklyEntries.length > 0 ? (
+          <div className="inline-flex rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309]">
+            {weeklyExtraTag}
+          </div>
+        ) : null}
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {weeklyEntries.map(renderItem)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <FrameSubGroup
+        label="日 K"
+        badgeTone="daily"
+        entries={dailyEntries}
+        emptyText={dailyEmptyText}
+        renderItem={renderItem}
+      />
+      <div className="border-t border-[#F2EFE8] pt-4">
+        <FrameSubGroup
+          label="周 K"
+          badgeTone="weekly"
+          extraTag={weeklyEntries.length > 0 ? weeklyExtraTag : undefined}
+          entries={weeklyEntries}
+          loading={weeklyLoading && weeklyEntries.length === 0}
+          emptyText={weeklyEmptyText}
+          renderItem={renderItem}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -237,10 +442,12 @@ function ScannerCard({
             ? { role: "压力" as const, z: item.nearestRes }
             : null;
 
+  const isWeekly = item.timeframe === "1wk";
+
   return (
     <Link
       to="/dual-ma"
-      search={{ ticker: item.ticker }}
+      search={{ ticker: item.ticker, tf: item.timeframe }}
       className={`group flex flex-col justify-between rounded-2xl border p-3.5 transition-all hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(20,20,19,0.06)] ${cardBg}`}
     >
       {/* Top Identity Row: Logo + Ticker + Close + TOC */}
@@ -251,6 +458,15 @@ function ScannerCard({
             <div className="flex items-center gap-1.5">
               <span className="text-[15px] font-extrabold tracking-tight text-[#141413] group-hover:text-[#C6613F]">
                 {item.ticker}
+              </span>
+              <span
+                className={`rounded px-1 py-0.5 text-[9.5px] font-bold ${
+                  isWeekly
+                    ? "border border-[#F5D0C3] bg-[#FDF2EE] text-[#C6613F]"
+                    : "border border-[#E6E1D6] bg-[#FAF9F5] text-[#6B665C]"
+                }`}
+              >
+                {isWeekly ? "周K" : "日K"}
               </span>
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
@@ -285,7 +501,7 @@ function ScannerCard({
                 </span>
               </div>
               <div className="mt-0.5 text-[11px] font-medium text-[#6B665C]">
-                MA20/60/120 离散度
+                {isWeekly ? "周线 MA20/60/120 离散度" : "MA20/60/120 离散度"}
               </div>
               <div className="mt-1 text-[10.5px] tabular-nums text-[#8A8377]">
                 ET {item.latestDate}
@@ -294,18 +510,18 @@ function ScannerCard({
           ) : leadCross ? (
             <>
               <div
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-bold ${
+                className={`inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-0.5 text-[11px] font-bold ${
                   leadCross.direction === "up"
                     ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#15803D]"
                     : "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
                 }`}
               >
                 <span>{leadCross.fast}</span>
-                <span>{leadCross.direction === "up" ? "↗ 上穿" : "↘ 下穿"}</span>
+                <span>{leadCross.direction === "up" ? "↗上穿" : "↘下穿"}</span>
                 <span>{leadCross.slow}</span>
               </div>
               <div className="mt-1.5 text-[11.5px] font-semibold tabular-nums text-[#141413]">
-                {formatDaysAgo(leadCross.daysAgo, leadCross.on)}
+                {formatBarsAgo(leadCross.daysAgo, leadCross.on, item.timeframe)}
               </div>
               <div className="mt-0.5 text-[10.5px] tabular-nums text-[#8A8377]">
                 {item.isClustered
@@ -332,10 +548,14 @@ function ScannerCard({
         />
       </div>
 
-      {/* Extra Signals Row (Clusters / Extra Crosses / Turns / 2B) */}
-      {(extraCrosses.length > 0 || (mode === "cross" && item.isClustered) || item.ma20Turn || item.hasTwoB) ? (
+      {/* Extra Signals Row (Weekly Super / Clusters / Extra Crosses / Turns / 2B) */}
+      {(item.isWeeklyClusterSuper || extraCrosses.length > 0 || (mode === "cross" && item.isClustered) || item.ma20Turn || item.hasTwoB) ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1">
-          {mode === "cross" && item.isClustered ? (
+          {item.isWeeklyClusterSuper ? (
+            <span className="rounded border border-[#F59E0B]/45 bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-bold text-[#B45309]">
+              周线密集·翻倍前兆
+            </span>
+          ) : mode === "cross" && item.isClustered ? (
             <span className="rounded border border-[#FDE68A] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
               均线密集 {item.maSpreadPct?.toFixed(2)}%
             </span>
@@ -351,7 +571,7 @@ function ScannerCard({
             >
               {ev.fast}
               {ev.direction === "up" ? "上穿" : "下穿"}
-              {ev.slow} · {ev.daysAgo === 0 ? "最新" : `${ev.daysAgo}天前`}
+              {ev.slow} · {formatShortBarsAgo(ev.daysAgo, item.timeframe)}
             </span>
           ))}
           {item.ma20Turn === "up" ? (
@@ -382,20 +602,127 @@ function ScannerCard({
             {activeZone.z.strength ? `(${activeZone.z.strength})` : ""}
           </span>
         ) : (
-          <span className="text-[#8A8377]">日K</span>
+          <span className="text-[#8A8377]">{isWeekly ? "周K" : "日K"}</span>
         )}
         <span className="shrink-0 font-medium text-[#8A8377] transition-colors group-hover:text-[#C6613F]">
-          看图 →
+          看{isWeekly ? "周K" : "日K"} →
         </span>
       </div>
     </Link>
   );
 }
 
+const ALL_MAJOR_GOLDEN_PAIRS: Array<{ fast: MaLineKey; slow: MaLineKey; direction: CrossDirection }> = [
+  { fast: "EMA20", slow: "EMA60", direction: "up" },
+  { fast: "MA20", slow: "MA60", direction: "up" },
+  ...KEY_OTHER_GOLDEN_PAIRS,
+];
+
+/**
+ * Plan A: When a stock has BOTH golden and death crosses within the lookback window,
+ * classify strictly by the most recent cross direction so it never appears in both boards.
+ */
+function dominantCrossDirection(
+  item: DualMaScannerItem,
+  maxBars: number,
+): CrossDirection | null {
+  const upHits: MaCrossEvent[] = [];
+  for (const pair of ALL_MAJOR_GOLDEN_PAIRS) {
+    const h = matchMaCrossRule(item.recentCrosses, pair, maxBars);
+    if (h) upHits.push(h);
+  }
+  const downHits: MaCrossEvent[] = [];
+  for (const pair of KEY_OTHER_DEATH_PAIRS) {
+    const h = matchMaCrossRule(item.recentCrosses, pair, maxBars);
+    if (h) downHits.push(h);
+  }
+
+  if (upHits.length === 0 && downHits.length === 0) return null;
+  if (upHits.length > 0 && downHits.length === 0) return "up";
+  if (downHits.length > 0 && upHits.length === 0) return "down";
+
+  upHits.sort((a, b) => a.daysAgo - b.daysAgo || LINE_ORDER[a.fast] - LINE_ORDER[b.fast]);
+  downHits.sort((a, b) => a.daysAgo - b.daysAgo || LINE_ORDER[a.fast] - LINE_ORDER[b.fast]);
+
+  const newestUp = upHits[0];
+  const newestDown = downHits[0];
+  if (newestUp.daysAgo !== newestDown.daysAgo) {
+    return newestUp.daysAgo < newestDown.daysAgo ? "up" : "down";
+  }
+  if (item.tocBullScore !== item.tocBearScore) {
+    return item.tocBullScore > item.tocBearScore ? "up" : "down";
+  }
+  return LINE_ORDER[newestUp.fast] <= LINE_ORDER[newestDown.fast] ? "up" : "down";
+}
+
+function computeBoardsForItems(items: DualMaScannerItem[], maxBars: number) {
+  const clustered = items
+    .filter((it) => it.isClustered)
+    .sort((a, b) => (a.maSpreadPct ?? 9999) - (b.maSpreadPct ?? 9999));
+
+  const ema20Up60: Array<{ item: DualMaScannerItem; hit: MaCrossEvent }> = [];
+  const ma20Up60: Array<{ item: DualMaScannerItem; hit: MaCrossEvent }> = [];
+  const otherGolden: Array<{ item: DualMaScannerItem; hits: MaCrossEvent[] }> = [];
+  const otherDeath: Array<{ item: DualMaScannerItem; hits: MaCrossEvent[] }> = [];
+
+  for (const item of items) {
+    const domDir = dominantCrossDirection(item, maxBars);
+
+    if (domDir !== "down") {
+      const eHit = matchMaCrossRule(item.recentCrosses, { fast: "EMA20", slow: "EMA60", direction: "up" }, maxBars);
+      if (eHit) ema20Up60.push({ item, hit: eHit });
+
+      const mHit = matchMaCrossRule(item.recentCrosses, { fast: "MA20", slow: "MA60", direction: "up" }, maxBars);
+      if (mHit) ma20Up60.push({ item, hit: mHit });
+
+      const gHits: MaCrossEvent[] = [];
+      for (const pair of KEY_OTHER_GOLDEN_PAIRS) {
+        const hit = matchMaCrossRule(item.recentCrosses, pair, maxBars);
+        if (hit) gHits.push(hit);
+      }
+      if (gHits.length > 0) {
+        gHits.sort((a, b) => a.daysAgo - b.daysAgo);
+        otherGolden.push({ item, hits: gHits });
+      }
+    }
+
+    if (domDir !== "up") {
+      const dHits: MaCrossEvent[] = [];
+      for (const pair of KEY_OTHER_DEATH_PAIRS) {
+        const hit = matchMaCrossRule(item.recentCrosses, pair, maxBars);
+        if (hit) dHits.push(hit);
+      }
+      if (dHits.length > 0) {
+        dHits.sort((a, b) => a.daysAgo - b.daysAgo);
+        otherDeath.push({ item, hits: dHits });
+      }
+    }
+  }
+
+  ema20Up60.sort(
+    (a, b) => (a.item.maSpreadPct ?? 9999) - (b.item.maSpreadPct ?? 9999) || a.hit.daysAgo - b.hit.daysAgo,
+  );
+  ma20Up60.sort(
+    (a, b) => (a.item.maSpreadPct ?? 9999) - (b.item.maSpreadPct ?? 9999) || a.hit.daysAgo - b.hit.daysAgo,
+  );
+  otherGolden.sort(
+    (a, b) => (a.item.maSpreadPct ?? 9999) - (b.item.maSpreadPct ?? 9999) || a.hits[0].daysAgo - b.hits[0].daysAgo,
+  );
+  otherDeath.sort(
+    (a, b) => (a.item.maSpreadPct ?? 9999) - (b.item.maSpreadPct ?? 9999) || a.hits[0].daysAgo - b.hits[0].daysAgo,
+  );
+
+  return { clustered, ema20Up60, ma20Up60, otherGolden, otherDeath };
+}
+
 function DualMaScannerPage() {
   // Restore filter state from URL query params so browser Back returns cleanly
   const [query, setQuery] = useState<string>(() => readSearchParam("q"));
   const [clusterOnly, setClusterOnly] = useState<boolean>(() => readSearchParam("cluster") === "1");
+  const [tfFilter, setTfFilter] = useState<TimeframeFilter>(() => {
+    const raw = readSearchParam("tf");
+    return raw === "1d" || raw === "1wk" ? raw : "all";
+  });
   const [maxDays, setMaxDays] = useState<number>(() => {
     const parsed = Number(readSearchParam("days"));
     return parsed >= 1 && parsed <= 5 ? Math.round(parsed) : 5;
@@ -406,28 +733,49 @@ function DualMaScannerPage() {
   const [crossRules, setCrossRules] = useState<FilterRuleWithId[]>(() =>
     parseRulesFromUrl(readSearchParam("rules")),
   );
-  const [sortMode, setSortMode] = useState<SortMode>("recent");
+  const [sortMode, setSortMode] = useState<SortMode>("tight");
 
   // Custom crossover rule builder form state
   const [builderFast, setBuilderFast] = useState<MaLineKey>("EMA20");
   const [builderDir, setBuilderDir] = useState<CrossDirection | "both">("up");
   const [builderSlow, setBuilderSlow] = useState<MaLineKey>("EMA60");
 
-  const [payload, setPayload] = useState<DualMaScannerPayload | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [dailyPayload, setDailyPayload] = useState<DualMaScannerPayload | null>(null);
+  const [weeklyPayload, setWeeklyPayload] = useState<DualMaScannerPayload | null>(null);
+  const [dailyLoading, setDailyLoading] = useState<boolean>(true);
+  const [weeklyLoading, setWeeklyLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
 
   const loadScan = useCallback(async (force = false) => {
-    setLoading(true);
+    setDailyLoading(true);
+    setWeeklyLoading(true);
     setError("");
-    try {
-      const res = await scanDualMaDatabase({ data: { force } });
-      setPayload(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "双均线扫描加载失败，请稍后重试");
-    } finally {
-      setLoading(false);
-    }
+
+    const dailyTask = scanDualMaDatabase({ data: { timeframe: "1d", force } })
+      .then((res) => {
+        setDailyPayload(res);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "日 K 双均线扫描加载失败，请稍后重试");
+      })
+      .finally(() => {
+        setDailyLoading(false);
+      });
+
+    const weeklyTask = scanDualMaDatabase({ data: { timeframe: "1wk", force } })
+      .then((res) => {
+        setWeeklyPayload(res);
+      })
+      .catch((err) => {
+        setError((prev) =>
+          prev || (err instanceof Error ? err.message : "周 K 双均线扫描加载失败，请稍后重试"),
+        );
+      })
+      .finally(() => {
+        setWeeklyLoading(false);
+      });
+
+    await Promise.all([dailyTask, weeklyTask]);
   }, []);
 
   useEffect(() => {
@@ -439,15 +787,19 @@ function DualMaScannerPage() {
     replaceUrlSearch({
       q: query.trim() || null,
       cluster: clusterOnly ? "1" : null,
+      tf: tfFilter !== "all" ? tfFilter : null,
       days: maxDays !== 5 ? String(maxDays) : null,
       logic: crossRules.length >= 2 ? matchLogic : null,
       rules: crossRules.length > 0 ? serializeRulesToUrl(crossRules) : null,
     });
-  }, [clusterOnly, crossRules, matchLogic, maxDays, query]);
+  }, [clusterOnly, crossRules, matchLogic, maxDays, query, tfFilter]);
 
-  useScrollRestore(!loading && Boolean(payload));
+  const loading = dailyLoading || weeklyLoading;
+  const hasAnyPayload = Boolean(dailyPayload || weeklyPayload);
+  useScrollRestore(!dailyLoading && Boolean(dailyPayload));
 
-  const items = payload?.items ?? [];
+  const dailyItems = dailyPayload?.items ?? [];
+  const weeklyItems = weeklyPayload?.items ?? [];
 
   const togglePresetRule = (fast: MaLineKey, direction: CrossDirection, slow: MaLineKey) => {
     const id = ruleIdOf(fast, direction, slow);
@@ -482,87 +834,102 @@ function DualMaScannerPage() {
 
   const hasActiveFilter = query.trim().length > 0 || clusterOnly || crossRules.length > 0;
 
-  // Overview boards (default Opportunity-style view across all DB tickers)
-  const clusteredItems = useMemo(
-    () =>
-      items
-        .filter((it) => it.isClustered)
-        .sort((a, b) => (a.maSpreadPct ?? 99) - (b.maSpreadPct ?? 99)),
-    [items],
+  // Overview boards for Daily (1d) & Weekly (1wk), smallest MA spread first
+  const dailyBoards = useMemo(() => computeBoardsForItems(dailyItems, maxDays), [dailyItems, maxDays]);
+  const weeklyBoards = useMemo(() => computeBoardsForItems(weeklyItems, maxDays), [weeklyItems, maxDays]);
+
+  const countFor = (d: number, w: number) => (tfFilter === "1d" ? d : tfFilter === "1wk" ? w : d + w);
+
+  const isEma20Up60Active =
+    !clusterOnly && crossRules.length === 1 && crossRules[0].id === ruleIdOf("EMA20", "up", "EMA60");
+
+  const isMa20Up60Active =
+    !clusterOnly && crossRules.length === 1 && crossRules[0].id === ruleIdOf("MA20", "up", "MA60");
+
+  const isOtherGoldenActive =
+    !clusterOnly &&
+    matchLogic === "or" &&
+    crossRules.length === OTHER_GOLDEN_RULES.length &&
+    OTHER_GOLDEN_RULES.every((r) => crossRules.some((cur) => cur.id === r.id));
+
+  const isOtherDeathActive =
+    !clusterOnly &&
+    matchLogic === "or" &&
+    crossRules.length === OTHER_DEATH_RULES.length &&
+    OTHER_DEATH_RULES.every((r) => crossRules.some((cur) => cur.id === r.id));
+
+  // Unified filtered results (split cleanly into Daily & Weekly) whenever ANY filter is active
+  const filterItemsList = useCallback(
+    (source: DualMaScannerItem[]) => {
+      if (!hasActiveFilter) return [];
+      const needle = query.trim().toUpperCase();
+      const matched: Array<{ item: DualMaScannerItem; hits: MaCrossEvent[]; minDaysAgo: number }> = [];
+      const enforceUpDom = isEma20Up60Active || isMa20Up60Active || isOtherGoldenActive;
+      const enforceDownDom = isOtherDeathActive;
+
+      for (const item of source) {
+        if (needle) {
+          const hay = `${item.ticker} ${item.name}`.toUpperCase();
+          if (!hay.includes(needle)) continue;
+        }
+        if (clusterOnly && !item.isClustered) continue;
+
+        if (enforceUpDom && dominantCrossDirection(item, maxDays) === "down") continue;
+        if (enforceDownDom && dominantCrossDirection(item, maxDays) === "up") continue;
+
+        let hits: MaCrossEvent[] = [];
+        if (crossRules.length > 0) {
+          const ruleHits = crossRules.map((r) => matchMaCrossRule(item.recentCrosses, r, maxDays));
+          const ok = matchLogic === "and" ? ruleHits.every(Boolean) : ruleHits.some(Boolean);
+          if (!ok) continue;
+          hits = ruleHits.filter((h): h is MaCrossEvent => h != null).sort((a, b) => a.daysAgo - b.daysAgo);
+        } else {
+          hits = canonicalCrossesOf(item.recentCrosses, maxDays);
+        }
+
+        const minDaysAgo = hits.length > 0 ? hits[0].daysAgo : 999;
+        matched.push({ item, hits, minDaysAgo });
+      }
+
+      if (sortMode === "tight") {
+        matched.sort((a, b) => (a.item.maSpreadPct ?? 9999) - (b.item.maSpreadPct ?? 9999) || a.minDaysAgo - b.minDaysAgo);
+      } else if (sortMode === "ticker") {
+        matched.sort((a, b) => a.item.ticker.localeCompare(b.item.ticker));
+      } else {
+        matched.sort((a, b) => a.minDaysAgo - b.minDaysAgo || (a.item.maSpreadPct ?? 9999) - (b.item.maSpreadPct ?? 9999));
+      }
+      return matched;
+    },
+    [
+      clusterOnly,
+      crossRules,
+      hasActiveFilter,
+      isEma20Up60Active,
+      isMa20Up60Active,
+      isOtherDeathActive,
+      isOtherGoldenActive,
+      matchLogic,
+      maxDays,
+      query,
+      sortMode,
+    ],
   );
 
-  const ema20Up60Items = useMemo(() => {
-    const out: Array<{ item: DualMaScannerItem; hit: MaCrossEvent }> = [];
-    for (const item of items) {
-      const hit = matchMaCrossRule(item.recentCrosses, { fast: "EMA20", slow: "EMA60", direction: "up" }, maxDays);
-      if (hit) out.push({ item, hit });
-    }
-    return out.sort((a, b) => a.hit.daysAgo - b.hit.daysAgo || (a.item.maSpreadPct ?? 99) - (b.item.maSpreadPct ?? 99));
-  }, [items, maxDays]);
+  const filteredDaily = useMemo(() => filterItemsList(dailyItems), [dailyItems, filterItemsList]);
+  const filteredWeekly = useMemo(() => filterItemsList(weeklyItems), [filterItemsList, weeklyItems]);
 
-  const ma20Up60Items = useMemo(() => {
-    const out: Array<{ item: DualMaScannerItem; hit: MaCrossEvent }> = [];
-    for (const item of items) {
-      const hit = matchMaCrossRule(item.recentCrosses, { fast: "MA20", slow: "MA60", direction: "up" }, maxDays);
-      if (hit) out.push({ item, hit });
-    }
-    return out.sort((a, b) => a.hit.daysAgo - b.hit.daysAgo || (a.item.maSpreadPct ?? 99) - (b.item.maSpreadPct ?? 99));
-  }, [items, maxDays]);
+  const windowUnitLabel = tfFilter === "1d" ? "天" : tfFilter === "1wk" ? "周" : "根K线";
+  const windowDescLabel =
+    tfFilter === "1d"
+      ? `${maxDays} 个交易日`
+      : tfFilter === "1wk"
+        ? `${maxDays} 周`
+        : `${maxDays} 根K线（日K ${maxDays}天 / 周K ${maxDays}周）`;
 
-  const otherCrossItems = useMemo(() => {
-    const out: Array<{ item: DualMaScannerItem; hits: MaCrossEvent[] }> = [];
-    for (const item of items) {
-      const hits: MaCrossEvent[] = [];
-      for (const pair of KEY_OTHER_PAIRS) {
-        const hit = matchMaCrossRule(item.recentCrosses, pair, maxDays);
-        if (hit) hits.push(hit);
-      }
-      if (hits.length > 0) {
-        hits.sort((a, b) => a.daysAgo - b.daysAgo);
-        out.push({ item, hits });
-      }
-    }
-    return out.sort(
-      (a, b) => a.hits[0].daysAgo - b.hits[0].daysAgo || (a.item.maSpreadPct ?? 99) - (b.item.maSpreadPct ?? 99),
-    );
-  }, [items, maxDays]);
-
-  // Unified filtered results whenever ANY filter is active
-  const filteredResults = useMemo(() => {
-    if (!hasActiveFilter) return [];
-    const needle = query.trim().toUpperCase();
-    const matched: Array<{ item: DualMaScannerItem; hits: MaCrossEvent[]; minDaysAgo: number }> = [];
-
-    for (const item of items) {
-      if (needle) {
-        const hay = `${item.ticker} ${item.name}`.toUpperCase();
-        if (!hay.includes(needle)) continue;
-      }
-      if (clusterOnly && !item.isClustered) continue;
-
-      let hits: MaCrossEvent[] = [];
-      if (crossRules.length > 0) {
-        const ruleHits = crossRules.map((r) => matchMaCrossRule(item.recentCrosses, r, maxDays));
-        const ok = matchLogic === "and" ? ruleHits.every(Boolean) : ruleHits.some(Boolean);
-        if (!ok) continue;
-        hits = ruleHits.filter((h): h is MaCrossEvent => h != null).sort((a, b) => a.daysAgo - b.daysAgo);
-      } else {
-        hits = canonicalCrossesOf(item.recentCrosses, maxDays);
-      }
-
-      const minDaysAgo = hits.length > 0 ? hits[0].daysAgo : 999;
-      matched.push({ item, hits, minDaysAgo });
-    }
-
-    if (sortMode === "tight") {
-      matched.sort((a, b) => (a.item.maSpreadPct ?? 999) - (b.item.maSpreadPct ?? 999) || a.minDaysAgo - b.minDaysAgo);
-    } else if (sortMode === "ticker") {
-      matched.sort((a, b) => a.item.ticker.localeCompare(b.item.ticker));
-    } else {
-      matched.sort((a, b) => a.minDaysAgo - b.minDaysAgo || (a.item.maSpreadPct ?? 999) - (b.item.maSpreadPct ?? 999));
-    }
-    return matched;
-  }, [clusterOnly, crossRules, hasActiveFilter, items, matchLogic, maxDays, query, sortMode]);
+  const renderSplitMeta = (d: number, w: number, fallbackText: string) => {
+    if (tfFilter !== "all") return fallbackText;
+    return `日 ${d} · 周 ${weeklyLoading && !weeklyPayload ? "…" : w}`;
+  };
 
   return (
     <RequireAccess>
@@ -577,13 +944,43 @@ function DualMaScannerPage() {
               <DualMaSubNav active="scanner" />
             </div>
 
-            <div className="flex items-center gap-2.5 text-xs text-[#8A8377]">
-              {payload ? (
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#8A8377]">
+              {/* Daily / Weekly / All Timeframe Switcher */}
+              <div className="inline-flex rounded-xl border border-[#E6E1D6] bg-white p-0.5 text-xs">
+                {(
+                  [
+                    { key: "all", label: "全部 (日K+周K)" },
+                    { key: "1d", label: "仅日 K" },
+                    { key: "1wk", label: "仅周 K" },
+                  ] as const
+                ).map(({ key, label }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTfFilter(key)}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                      tfFilter === key
+                        ? "bg-[#141413] text-white"
+                        : "text-[#6B665C] hover:text-[#141413]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {dailyPayload ? (
                 <span>
-                  仅扫描数据库标的 · 已分析 <strong className="text-[#141413]">{payload.scannedCount}</strong> / {payload.totalDbTickers} 只（日K）
+                  日K <strong className="text-[#141413]">{dailyPayload.scannedCount}</strong> 只 · 周K{" "}
+                  {weeklyLoading && !weeklyPayload ? (
+                    <span className="text-[#C6613F]">扫描中…</span>
+                  ) : (
+                    <strong className="text-[#141413]">{weeklyPayload?.scannedCount ?? 0}</strong>
+                  )}{" "}
+                  {weeklyPayload ? "只" : ""}
                 </span>
               ) : (
-                <span>仅扫描数据库标的（日K）</span>
+                <span>仅扫描数据库标的（日K + 周K）</span>
               )}
               <button
                 type="button"
@@ -596,8 +993,8 @@ function DualMaScannerPage() {
             </div>
           </div>
 
-          {/* Top 4 Quick Stat Summary Cards */}
-          <section className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {/* Top 5 Quick Stat Summary Cards */}
+          <section className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <button
               type="button"
               onClick={() => {
@@ -612,70 +1009,158 @@ function DualMaScannerPage() {
             >
               <div>
                 <div className="text-xs font-semibold text-[#6B665C]">均线密集 (≤2.5%)</div>
-                <div className="mt-0.5 text-[11px] text-[#8A8377]">MA20 / 60 / 120 高度粘合</div>
+                <div className="mt-0.5 text-[11px] tabular-nums text-[#8A8377]">
+                  {renderSplitMeta(
+                    dailyBoards.clustered.length,
+                    weeklyBoards.clustered.length,
+                    "MA20 / 60 / 120 粘合",
+                  )}
+                </div>
               </div>
               <span className="text-2xl font-extrabold tabular-nums text-[#B45309]">
-                {loading && !payload ? "—" : clusteredItems.length}
+                {!hasAnyPayload && loading
+                  ? "—"
+                  : countFor(dailyBoards.clustered.length, weeklyBoards.clustered.length)}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => {
+                const isAlready =
+                  !clusterOnly && crossRules.length === 1 && crossRules[0].id === ruleIdOf("EMA20", "up", "EMA60");
+                if (isAlready) {
+                  setCrossRules([]);
+                  return;
+                }
                 setClusterOnly(false);
+                setMatchLogic("and");
                 setCrossRules([{ id: ruleIdOf("EMA20", "up", "EMA60"), fast: "EMA20", slow: "EMA60", direction: "up" }]);
               }}
               className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
-                crossRules.length === 1 && crossRules[0].id === ruleIdOf("EMA20", "up", "EMA60")
+                !clusterOnly && crossRules.length === 1 && crossRules[0].id === ruleIdOf("EMA20", "up", "EMA60")
                   ? "border-[#29AB87] bg-[#F2FBF7] ring-1 ring-[#29AB87]/25"
                   : "border-[#E6E1D6] bg-white hover:border-[#29AB87]/50"
               }`}
             >
               <div>
                 <div className="text-xs font-semibold text-[#6B665C]">EMA20 上穿 EMA60</div>
-                <div className="mt-0.5 text-[11px] text-[#8A8377]">近 {maxDays} 个交易日内</div>
+                <div className="mt-0.5 text-[11px] tabular-nums text-[#8A8377]">
+                  {renderSplitMeta(
+                    dailyBoards.ema20Up60.length,
+                    weeklyBoards.ema20Up60.length,
+                    `近 ${maxDays} ${windowUnitLabel}内`,
+                  )}
+                </div>
               </div>
               <span className="text-2xl font-extrabold tabular-nums text-[#15803D]">
-                {loading && !payload ? "—" : ema20Up60Items.length}
+                {!hasAnyPayload && loading
+                  ? "—"
+                  : countFor(dailyBoards.ema20Up60.length, weeklyBoards.ema20Up60.length)}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => {
+                const isAlready =
+                  !clusterOnly && crossRules.length === 1 && crossRules[0].id === ruleIdOf("MA20", "up", "MA60");
+                if (isAlready) {
+                  setCrossRules([]);
+                  return;
+                }
                 setClusterOnly(false);
+                setMatchLogic("and");
                 setCrossRules([{ id: ruleIdOf("MA20", "up", "MA60"), fast: "MA20", slow: "MA60", direction: "up" }]);
               }}
               className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
-                crossRules.length === 1 && crossRules[0].id === ruleIdOf("MA20", "up", "MA60")
+                !clusterOnly && crossRules.length === 1 && crossRules[0].id === ruleIdOf("MA20", "up", "MA60")
                   ? "border-[#29AB87] bg-[#F2FBF7] ring-1 ring-[#29AB87]/25"
                   : "border-[#E6E1D6] bg-white hover:border-[#29AB87]/50"
               }`}
             >
               <div>
                 <div className="text-xs font-semibold text-[#6B665C]">MA20 上穿 MA60</div>
-                <div className="mt-0.5 text-[11px] text-[#8A8377]">近 {maxDays} 个交易日内</div>
+                <div className="mt-0.5 text-[11px] tabular-nums text-[#8A8377]">
+                  {renderSplitMeta(
+                    dailyBoards.ma20Up60.length,
+                    weeklyBoards.ma20Up60.length,
+                    `近 ${maxDays} ${windowUnitLabel}内`,
+                  )}
+                </div>
               </div>
               <span className="text-2xl font-extrabold tabular-nums text-[#047857]">
-                {loading && !payload ? "—" : ma20Up60Items.length}
+                {!hasAnyPayload && loading
+                  ? "—"
+                  : countFor(dailyBoards.ma20Up60.length, weeklyBoards.ma20Up60.length)}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={resetFilters}
+              onClick={() => {
+                if (isOtherGoldenActive) {
+                  resetFilters();
+                  return;
+                }
+                setClusterOnly(false);
+                setMatchLogic("or");
+                setCrossRules(OTHER_GOLDEN_RULES);
+              }}
               className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
-                !hasActiveFilter
-                  ? "border-[#141413]/40 bg-white ring-1 ring-[#141413]/10"
-                  : "border-[#E6E1D6] bg-white hover:border-[#C6613F]/45"
+                isOtherGoldenActive
+                  ? "border-[#0F766E] bg-[#F0FDFA] ring-1 ring-[#0F766E]/25"
+                  : "border-[#E6E1D6] bg-white hover:border-[#0F766E]/45"
               }`}
             >
               <div>
-                <div className="text-xs font-semibold text-[#6B665C]">其他金叉 / 死叉</div>
-                <div className="mt-0.5 text-[11px] text-[#8A8377]">近 {maxDays} 天（点此看总览）</div>
+                <div className="text-xs font-semibold text-[#6B665C]">其他均线金叉</div>
+                <div className="mt-0.5 text-[11px] tabular-nums text-[#8A8377]">
+                  {renderSplitMeta(
+                    dailyBoards.otherGolden.length,
+                    weeklyBoards.otherGolden.length,
+                    `近 ${maxDays} ${windowUnitLabel}上穿 120`,
+                  )}
+                </div>
               </div>
-              <span className="text-2xl font-extrabold tabular-nums text-[#141413]">
-                {loading && !payload ? "—" : otherCrossItems.length}
+              <span className="text-2xl font-extrabold tabular-nums text-[#0F766E]">
+                {!hasAnyPayload && loading
+                  ? "—"
+                  : countFor(dailyBoards.otherGolden.length, weeklyBoards.otherGolden.length)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isOtherDeathActive) {
+                  resetFilters();
+                  return;
+                }
+                setClusterOnly(false);
+                setMatchLogic("or");
+                setCrossRules(OTHER_DEATH_RULES);
+              }}
+              className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
+                isOtherDeathActive
+                  ? "border-[#DC2626] bg-[#FEF2F2] ring-1 ring-[#DC2626]/25"
+                  : "border-[#E6E1D6] bg-white hover:border-[#DC2626]/45"
+              }`}
+            >
+              <div>
+                <div className="text-xs font-semibold text-[#6B665C]">其他均线死叉</div>
+                <div className="mt-0.5 text-[11px] tabular-nums text-[#8A8377]">
+                  {renderSplitMeta(
+                    dailyBoards.otherDeath.length,
+                    weeklyBoards.otherDeath.length,
+                    `近 ${maxDays} ${windowUnitLabel}下穿 60/120`,
+                  )}
+                </div>
+              </div>
+              <span className="text-2xl font-extrabold tabular-nums text-[#B91C1C]">
+                {!hasAnyPayload && loading
+                  ? "—"
+                  : countFor(dailyBoards.otherDeath.length, weeklyBoards.otherDeath.length)}
               </span>
             </button>
           </section>
@@ -792,7 +1277,7 @@ function DualMaScannerPage() {
                   </button>
                 </div>
 
-                {/* Window selector (1..5 trading days) + AND/OR match logic */}
+                {/* Window selector (1..5 bars: days for 1d, weeks for 1wk) + AND/OR match logic */}
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <label className="inline-flex items-center gap-1.5 text-[#6B665C]">
                     <span>交叉时间不超过</span>
@@ -801,10 +1286,10 @@ function DualMaScannerPage() {
                       onChange={(e) => setMaxDays(Number(e.target.value))}
                       className="h-8 rounded-lg border border-[#E6E1D6] bg-[#FAF9F5] px-2 font-semibold text-[#141413] outline-none focus:border-[#C6613F] focus:bg-white"
                     >
-                      <option value={5}>5 天</option>
-                      <option value={3}>3 天</option>
-                      <option value={2}>2 天</option>
-                      <option value={1}>1 天</option>
+                      <option value={5}>5 {windowUnitLabel}</option>
+                      <option value={3}>3 {windowUnitLabel}</option>
+                      <option value={2}>2 {windowUnitLabel}</option>
+                      <option value={1}>1 {windowUnitLabel}</option>
                     </select>
                   </label>
 
@@ -861,7 +1346,7 @@ function DualMaScannerPage() {
                       }`}
                     >
                       <span>
-                        {r.fast} {directionLabel(r.direction)} {r.slow} (≤{maxDays}天)
+                        {r.fast} {directionLabel(r.direction)} {r.slow} (≤{maxDays}{windowUnitLabel})
                       </span>
                       <span className="opacity-70">×</span>
                     </button>
@@ -896,7 +1381,7 @@ function DualMaScannerPage() {
           ) : null}
 
           {/* Loading Skeleton */}
-          {loading && !payload ? (
+          {dailyLoading && !dailyPayload && tfFilter !== "1wk" ? (
             <div className="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {Array.from({ length: 8 }).map((_, idx) => (
                 <div
@@ -910,20 +1395,24 @@ function DualMaScannerPage() {
               ))}
             </div>
           ) : hasActiveFilter ? (
-            /* Unified Filtered Results Board */
+            /* Unified Filtered Results Board (Daily + Weekly) */
             <div className="mt-5">
               <CollapsibleBoard
                 title="筛选结果"
-                subtitle={`仅限数据库标的 · 交叉回看窗口 ≤ ${maxDays} 个交易日`}
-                count={filteredResults.length}
+                subtitle={`仅限数据库标的 · 交叉回看窗口 ≤ ${windowDescLabel}`}
+                count={countFor(filteredDaily.length, filteredWeekly.length)}
+                dailyCount={filteredDaily.length}
+                weeklyCount={filteredWeekly.length}
+                weeklyLoading={weeklyLoading && !weeklyPayload}
+                tfFilter={tfFilter}
                 accentColor="#C6613F"
-                emptyText="当前数据库标的中暂无同时满足上述条件的股票，可放宽交叉天数或调整条件重试。"
+                emptyText="当前数据库标的中暂无同时满足上述条件的股票，可放宽交叉周期或调整条件重试。"
                 rightSlot={
                   <div className="inline-flex rounded-lg border border-[#E6E1D6] bg-[#FAF9F5] p-0.5 text-[11px]">
                     {(
                       [
+                        { key: "tight", label: "离散度小" },
                         { key: "recent", label: "交叉最新" },
-                        { key: "tight", label: "最密集" },
                         { key: "ticker", label: "代码" },
                       ] as const
                     ).map(({ key, label }) => (
@@ -941,104 +1430,182 @@ function DualMaScannerPage() {
                   </div>
                 }
               >
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {filteredResults.map(({ item, hits }) => (
+                <FrameSplitBoardBody
+                  tfFilter={tfFilter}
+                  dailyEntries={filteredDaily}
+                  weeklyEntries={filteredWeekly}
+                  weeklyLoading={weeklyLoading && !weeklyPayload}
+                  dailyEmptyText="日 K 中暂无符合上述条件的股票。"
+                  weeklyEmptyText="周 K 中暂无符合上述条件的股票。"
+                  renderItem={({ item, hits }) => (
                     <ScannerCard
-                      key={item.ticker}
+                      key={`${item.timeframe}:${item.ticker}`}
                       item={item}
                       mode={crossRules.length > 0 ? "cross" : clusterOnly ? "cluster" : hits.length > 0 ? "cross" : "cluster"}
                       highlightedCrosses={hits}
                       maxDays={maxDays}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               </CollapsibleBoard>
             </div>
           ) : (
-            /* Default Multi-Board Opportunity-style Layout */
+            /* Default 5-Board Opportunity-style Layout (Each board includes 日K + 周K, sorted by smallest spread first) */
             <div className="mt-5 space-y-5">
               {/* Board 1: MA Clustering (<= 2.5%) */}
               <CollapsibleBoard
                 title="均线密集"
-                subtitle="日 K 的 MA20 / MA60 / MA120 三条均线离散度 ≤ 2.5%，按粘合程度由紧到松排序"
-                count={clusteredItems.length}
+                subtitle="日 K / 周 K 的 MA20 / MA60 / MA120 三条均线离散度 ≤ 2.5%，按离散度从小到大排序"
+                count={countFor(dailyBoards.clustered.length, weeklyBoards.clustered.length)}
+                dailyCount={dailyBoards.clustered.length}
+                weeklyCount={weeklyBoards.clustered.length}
+                weeklyLoading={weeklyLoading && !weeklyPayload}
+                tfFilter={tfFilter}
                 accentColor="#D97706"
-                emptyText="当前数据库标的中暂无日 K 三均线离散度 ≤ 2.5% 的股票。"
+                emptyText="当前数据库标的中暂无三均线离散度 ≤ 2.5% 的股票。"
               >
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {clusteredItems.map((item) => (
+                <FrameSplitBoardBody
+                  tfFilter={tfFilter}
+                  dailyEntries={dailyBoards.clustered}
+                  weeklyEntries={weeklyBoards.clustered}
+                  weeklyLoading={weeklyLoading && !weeklyPayload}
+                  dailyEmptyText="当前日 K 暂无三均线离散度 ≤ 2.5% 的股票。"
+                  weeklyEmptyText="当前周 K 暂无三均线离散度 ≤ 2.5% 的股票。"
+                  weeklyExtraTag="周线均线密集 · 潜在翻倍大行情前兆"
+                  renderItem={(item) => (
                     <ScannerCard
-                      key={item.ticker}
+                      key={`${item.timeframe}:${item.ticker}`}
                       item={item}
                       mode="cluster"
                       highlightedCrosses={canonicalCrossesOf(item.recentCrosses, maxDays)}
                       maxDays={maxDays}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               </CollapsibleBoard>
 
-              {/* Board 2: EMA20 crossed up EMA60 within <= 5 days */}
+              {/* Board 2: EMA20 crossed up EMA60 */}
               <CollapsibleBoard
                 title="EMA20 上穿 EMA60"
-                subtitle={`近 ${maxDays} 个交易日内日 K 出现 EMA20 向上穿越 EMA60（风险买 1 核心信号）`}
-                count={ema20Up60Items.length}
+                subtitle={`近 ${windowDescLabel}内出现 EMA20 向上穿越 EMA60 · 按离散度从小到大排序`}
+                count={countFor(dailyBoards.ema20Up60.length, weeklyBoards.ema20Up60.length)}
+                dailyCount={dailyBoards.ema20Up60.length}
+                weeklyCount={weeklyBoards.ema20Up60.length}
+                weeklyLoading={weeklyLoading && !weeklyPayload}
+                tfFilter={tfFilter}
                 accentColor="#29AB87"
-                emptyText={`近 ${maxDays} 个交易日内，数据库标的中暂无 EMA20 刚上穿 EMA60 的股票。`}
+                emptyText={`近 ${windowDescLabel}内暂无 EMA20 刚上穿 EMA60 的股票。`}
               >
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {ema20Up60Items.map(({ item, hit }) => (
+                <FrameSplitBoardBody
+                  tfFilter={tfFilter}
+                  dailyEntries={dailyBoards.ema20Up60}
+                  weeklyEntries={weeklyBoards.ema20Up60}
+                  weeklyLoading={weeklyLoading && !weeklyPayload}
+                  dailyEmptyText={`近 ${maxDays} 个交易日内，日 K 暂无 EMA20 上穿 EMA60 的股票。`}
+                  weeklyEmptyText={`近 ${maxDays} 周内，周 K 暂无 EMA20 上穿 EMA60 的股票。`}
+                  renderItem={({ item, hit }) => (
                     <ScannerCard
-                      key={item.ticker}
+                      key={`${item.timeframe}:${item.ticker}`}
                       item={item}
                       mode="cross"
                       highlightedCrosses={[hit]}
                       maxDays={maxDays}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               </CollapsibleBoard>
 
-              {/* Board 3: MA20 crossed up MA60 within <= 5 days */}
+              {/* Board 3: MA20 crossed up MA60 */}
               <CollapsibleBoard
                 title="MA20 上穿 MA60"
-                subtitle={`近 ${maxDays} 个交易日内日 K 出现 MA20 向上穿越 MA60`}
-                count={ma20Up60Items.length}
+                subtitle={`近 ${windowDescLabel}内出现 MA20 向上穿越 MA60 · 按离散度从小到大排序`}
+                count={countFor(dailyBoards.ma20Up60.length, weeklyBoards.ma20Up60.length)}
+                dailyCount={dailyBoards.ma20Up60.length}
+                weeklyCount={weeklyBoards.ma20Up60.length}
+                weeklyLoading={weeklyLoading && !weeklyPayload}
+                tfFilter={tfFilter}
                 accentColor="#047857"
-                emptyText={`近 ${maxDays} 个交易日内，数据库标的中暂无 MA20 刚上穿 MA60 的股票。`}
+                emptyText={`近 ${windowDescLabel}内暂无 MA20 刚上穿 MA60 的股票。`}
               >
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {ma20Up60Items.map(({ item, hit }) => (
+                <FrameSplitBoardBody
+                  tfFilter={tfFilter}
+                  dailyEntries={dailyBoards.ma20Up60}
+                  weeklyEntries={weeklyBoards.ma20Up60}
+                  weeklyLoading={weeklyLoading && !weeklyPayload}
+                  dailyEmptyText={`近 ${maxDays} 个交易日内，日 K 暂无 MA20 上穿 MA60 的股票。`}
+                  weeklyEmptyText={`近 ${maxDays} 周内，周 K 暂无 MA20 上穿 MA60 的股票。`}
+                  renderItem={({ item, hit }) => (
                     <ScannerCard
-                      key={item.ticker}
+                      key={`${item.timeframe}:${item.ticker}`}
                       item={item}
                       mode="cross"
                       highlightedCrosses={[hit]}
                       maxDays={maxDays}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               </CollapsibleBoard>
 
-              {/* Board 4: Other Key MA Crossovers (up & down) within <= 5 days */}
+              {/* Board 4: Other Golden Crosses (up) */}
               <CollapsibleBoard
-                title="其他均线金叉 / 死叉"
-                subtitle={`近 ${maxDays} 个交易日内的 EMA60×EMA120、MA60×MA120、MA20 下穿 MA60、EMA20 下穿 EMA60 等`}
-                count={otherCrossItems.length}
-                accentColor="#6B665C"
-                emptyText={`近 ${maxDays} 个交易日内暂无其他主要均线交叉。`}
+                title="其他均线金叉"
+                subtitle={`近 ${windowDescLabel}内的 EMA60/MA60 上穿 120、EMA20/MA20 上穿 120 · 按离散度从小到大排序`}
+                count={countFor(dailyBoards.otherGolden.length, weeklyBoards.otherGolden.length)}
+                dailyCount={dailyBoards.otherGolden.length}
+                weeklyCount={weeklyBoards.otherGolden.length}
+                weeklyLoading={weeklyLoading && !weeklyPayload}
+                tfFilter={tfFilter}
+                accentColor="#0F766E"
+                emptyText={`近 ${windowDescLabel}内暂无其他主要均线金叉。`}
               >
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {otherCrossItems.map(({ item, hits }) => (
+                <FrameSplitBoardBody
+                  tfFilter={tfFilter}
+                  dailyEntries={dailyBoards.otherGolden}
+                  weeklyEntries={weeklyBoards.otherGolden}
+                  weeklyLoading={weeklyLoading && !weeklyPayload}
+                  dailyEmptyText={`近 ${maxDays} 个交易日内，日 K 暂无其他主要均线金叉。`}
+                  weeklyEmptyText={`近 ${maxDays} 周内，周 K 暂无其他主要均线金叉。`}
+                  renderItem={({ item, hits }) => (
                     <ScannerCard
-                      key={item.ticker}
+                      key={`${item.timeframe}:${item.ticker}`}
                       item={item}
                       mode="cross"
                       highlightedCrosses={hits}
                       maxDays={maxDays}
                     />
-                  ))}
-                </div>
+                  )}
+                />
+              </CollapsibleBoard>
+
+              {/* Board 5: Other Death Crosses (down) */}
+              <CollapsibleBoard
+                title="其他均线死叉"
+                subtitle={`近 ${windowDescLabel}内的 EMA20/MA20 下穿 60、EMA60/MA60 下穿 120、EMA20/MA20 下穿 120 · 按离散度从小到大排序`}
+                count={countFor(dailyBoards.otherDeath.length, weeklyBoards.otherDeath.length)}
+                dailyCount={dailyBoards.otherDeath.length}
+                weeklyCount={weeklyBoards.otherDeath.length}
+                weeklyLoading={weeklyLoading && !weeklyPayload}
+                tfFilter={tfFilter}
+                accentColor="#DC2626"
+                emptyText={`近 ${windowDescLabel}内暂无其他主要均线死叉。`}
+              >
+                <FrameSplitBoardBody
+                  tfFilter={tfFilter}
+                  dailyEntries={dailyBoards.otherDeath}
+                  weeklyEntries={weeklyBoards.otherDeath}
+                  weeklyLoading={weeklyLoading && !weeklyPayload}
+                  dailyEmptyText={`近 ${maxDays} 个交易日内，日 K 暂无其他主要均线死叉。`}
+                  weeklyEmptyText={`近 ${maxDays} 周内，周 K 暂无其他主要均线死叉。`}
+                  renderItem={({ item, hits }) => (
+                    <ScannerCard
+                      key={`${item.timeframe}:${item.ticker}`}
+                      item={item}
+                      mode="cross"
+                      highlightedCrosses={hits}
+                      maxDays={maxDays}
+                    />
+                  )}
+                />
               </CollapsibleBoard>
             </div>
           )}

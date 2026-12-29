@@ -23,16 +23,16 @@ export type VrvpOptions = {
   mintick: number;
 };
 
-/** Exact default parameters & colors from the user's Pine Script v6 VRVP indicator. */
+/** Exact default parameters & colors from the user's Pine Script v6 minimalist VRVP (with Row Gap = 13%). */
 export const DEFAULT_VRVP_OPTIONS: VrvpOptions = {
   rowsLayout: "Number of Rows",
-  rowSizeInput: 100,
-  volMode: "Up/Down",
+  rowSizeInput: 160,
+  volMode: "Total",
   vaPct: 70,
   placement: "Left",
-  widthPct: 35,
-  rowPadPct: 6.0,
-  showPoc: true,
+  widthPct: 38,
+  rowPadPct: 13.0,
+  showPoc: false,
   pocStyle: "Dashed",
   pocWidth: 1,
   showVaLines: false,
@@ -43,10 +43,10 @@ export const DEFAULT_VRVP_OPTIONS: VrvpOptions = {
 
 /** Exact Pine Script colors converted from color.new(#HEX, transparency) -> rgba(r,g,b,(100-T)/100). */
 export const VRVP_COLORS = {
-  vaUp: "rgba(38, 166, 154, 0.75)",    // color.new(#26A69A, 25)
-  vaDown: "rgba(255, 183, 77, 0.60)",  // color.new(#FFB74D, 40)
-  outUp: "rgba(120, 123, 134, 0.45)",  // color.new(#787B86, 55)
-  outDown: "rgba(178, 181, 190, 0.35)",// color.new(#B2B5BE, 65)
+  vaUp: "rgba(38, 166, 154, 0.30)",    // color.new(#26A69A, 70)
+  vaDown: "rgba(255, 183, 77, 0.35)",  // color.new(#FFB74D, 65)
+  outUp: "rgba(135, 139, 148, 0.25)",  // color.new(#878B94, 75)
+  outDown: "rgba(178, 181, 190, 0.20)",// color.new(#B2B5BE, 80)
   poc: "rgba(239, 83, 80, 0.85)",      // color.new(#EF5350, 15)
   vaLine: "rgba(41, 98, 255, 0.70)",   // color.new(#2962FF, 30)
 } as const;
@@ -187,16 +187,17 @@ export function computeVisibleVrvp(
   const priceSpan = rangeHigh - rangeLow;
   if (!(priceSpan > 0)) return null;
 
-  let numRows = 100;
+  const maxSafeRows = opts.volMode === "Up/Down" ? 240 : 400;
+  let numRows = 160;
   let rowStep = 0;
   if (opts.rowsLayout === "Number of Rows") {
-    numRows = Math.max(5, Math.min(Math.round(opts.rowSizeInput), 200));
+    numRows = Math.max(5, Math.min(Math.round(opts.rowSizeInput), maxSafeRows));
     rowStep = priceSpan / numRows;
   } else {
     const tickStep = Math.max(1, opts.rowSizeInput) * Math.max(1e-6, opts.mintick);
     const rawRows = Math.ceil(priceSpan / tickStep);
-    if (rawRows > 200) {
-      numRows = 200;
+    if (rawRows > maxSafeRows) {
+      numRows = maxSafeRows;
       rowStep = priceSpan / numRows;
     } else {
       numRows = Math.max(1, rawRows);

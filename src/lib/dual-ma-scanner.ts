@@ -12,6 +12,8 @@ import {
 } from "@/lib/dual-ma-core";
 import { closeIsCurrent, yahooCandles, type YahooCandle } from "@/lib/yahoo";
 
+export type ScannerTimeframe = "1d" | "1wk";
+
 export type MiniMaSeries = {
   c: number[];
   ema20: Array<number | null>;
@@ -31,10 +33,12 @@ export type ScannerZoneRef = {
 export type DualMaScannerItem = {
   ticker: string;
   name: string;
+  timeframe: ScannerTimeframe;
   close: number;
   latestDate: string;
   maSpreadPct: number | null;
   isClustered: boolean;
+  isWeeklyClusterSuper: boolean;
   clusteredWithin5d: boolean;
   tocState: TocState;
   tocBullScore: number;
@@ -51,6 +55,7 @@ export type DualMaScannerItem = {
 };
 
 export type DualMaScannerPayload = {
+  timeframe: ScannerTimeframe;
   totalDbTickers: number;
   scannedCount: number;
   fetchedAt: string;
@@ -65,14 +70,64 @@ const ET_DAY_FMT = new Intl.DateTimeFormat("en-CA", {
 });
 
 const SCANNER_MEMORY_TTL_MS = 3 * 60 * 1000;
-let scannerCache: { payload: DualMaScannerPayload; expiresAt: number } | null = null;
+const scannerCache: Partial<Record<ScannerTimeframe, { payload: DualMaScannerPayload; expiresAt: number }>> = {};
 
 function round2(v: number | null): number | null {
   if (v == null || !Number.isFinite(v)) return null;
   return Math.round(v * 100) / 100;
 }
 
-function toDailyDualMaBars(candles: YahooCandle[]): DualMaBar[] {
+async function fetchYahooWeeklyCandles(ticker: string): Promise<YahooCandle[]> {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1wk&range=5y&includePrePost=false`;
+  try {
+    const response = await fetch(url, { headers: { "user-agent": "Mozilla/5.0" } });
+    if (!response.ok) return [];
+    const body = (await response.json()) as {
+      chart?: {
+        result?: Array<{
+          timestamp?: number[];
+          indicators?: {
+            quote?: Array<{
+              open?: Array<number | null>;
+              high?: Array<number | null>;
+              low?: Array<number | null>;
+              close?: Array<number | null>;
+              volume?: Array<number | null>;
+            }>;
+          };
+        }>;
+      };
+    };
+    const result = body.chart?.result?.[0];
+    const times = result?.timestamp ?? [];
+    const quote = result?.indicators?.quote?.[0];
+    if (!quote || times.length === 0) return [];
+    const out: YahooCandle[] = [];
+    for (let i = 0; i < times.length; i += 1) {
+      const sec = times[i];
+      const o = quote.open?.[i];
+      const h = quote.high?.[i];
+      const l = quote.low?.[i];
+      const c = quote.close?.[i];
+      const v = quote.volume?.[i];
+      if (sec == null || o == null || h == null || l == null || c == null) continue;
+      if (![o, h, l, c].every(Number.isFinite) || h < l) continue;
+      out.push({
+        t: sec * 1000,
+        o,
+        h,
+        l,
+        c,
+        v: v != null && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function toDualMaBars(candles: YahooCandle[]): DualMaBar[] {
   const dedup = new Map<string, DualMaBar>();
   for (const bar of candles) {
     if (![bar.o, bar.h, bar.l, bar.c].every(Number.isFinite) || bar.h < bar.l) continue;
@@ -107,11 +162,12 @@ function buildScannerItem(
   name: string,
   brief: string,
   candles: YahooCandle[],
+  timeframe: ScannerTimeframe,
 ): DualMaScannerItem | null {
-  const bars = toDailyDualMaBars(candles);
+  const bars = toDualMaBars(candles);
   if (bars.length < 65) return null;
 
-  const analysis = analyzeDualMa(bars, "1d");
+  const analysis = analyzeDualMa(bars, timeframe);
   const s = analysis.summary;
   const n = bars.length;
   const lastIdx = n - 1;
@@ -160,10 +216,12 @@ function buildScannerItem(
   return {
     ticker,
     name: name || ticker,
+    timeframe,
     close: Math.round(s.latestClose * 100) / 100,
     latestDate: s.latestLabel,
     maSpreadPct: s.maSpreadPct != null ? Math.round(s.maSpreadPct * 100) / 100 : null,
     isClustered: s.isClustered,
+    isWeeklyClusterSuper: s.isWeeklyClusterSuper,
     clusteredWithin5d,
     tocState: s.tocState,
     tocBullScore: s.tocBullScore,
@@ -183,44 +241,65 @@ function buildScannerItem(
 export const scanDualMaDatabase = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .validator((input: unknown) => {
-    const raw = (input ?? {}) as { force?: unknown };
-    return { force: Boolean(raw.force) };
+    const raw = (input ?? {}) as { force?: unknown; timeframe?: unknown };
+    const timeframe: ScannerTimeframe = raw.timeframe === "1wk" ? "1wk" : "1d";
+    return { force: Boolean(raw.force), timeframe };
   })
   .handler(async ({ data, context }): Promise<DualMaScannerPayload> => {
     await requireActive(context.userId);
+    const timeframe = data.timeframe;
     const now = Date.now();
-    if (!data.force && scannerCache && scannerCache.expiresAt > now) {
-      return scannerCache.payload;
+    const memHit = scannerCache[timeframe];
+    if (!data.force && memHit && memHit.expiresAt > now) {
+      return memHit.payload;
     }
 
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
 
-    await sql`
-      create table if not exists candle_cache (
-        ticker text primary key,
-        bars jsonb not null,
-        updated_at timestamptz not null default now()
-      )
-    `;
+    if (timeframe === "1wk") {
+      await sql`
+        create table if not exists candle_cache_weekly (
+          ticker text primary key,
+          bars jsonb not null,
+          updated_at timestamptz not null default now()
+        )
+      `;
+    } else {
+      await sql`
+        create table if not exists candle_cache (
+          ticker text primary key,
+          bars jsonb not null,
+          updated_at timestamptz not null default now()
+        )
+      `;
+    }
 
     // Strictly scan ONLY stocks stored in the database (`levels` table)
     const rows = await sql<{ ticker: string; name: string; brief: string }>`
       select ticker, name, brief from levels order by ticker
     `;
 
-    const cachedRows = await sql<{ ticker: string; bars: YahooCandle[] | string; updated_at: string }>`
-      select ticker,
-             bars,
-             to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at
-      from candle_cache
-    `;
+    const cachedRows =
+      timeframe === "1wk"
+        ? await sql<{ ticker: string; bars: YahooCandle[] | string; updated_at: string }>`
+            select ticker,
+                   bars,
+                   to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at
+            from candle_cache_weekly
+          `
+        : await sql<{ ticker: string; bars: YahooCandle[] | string; updated_at: string }>`
+            select ticker,
+                   bars,
+                   to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at
+            from candle_cache
+          `;
 
     const cacheMap = new Map<string, { bars: YahooCandle[]; fresh: boolean }>();
     for (const row of cachedRows) {
       const sym = row.ticker.trim().toUpperCase();
       const parsed = typeof row.bars === "string" ? (JSON.parse(row.bars) as YahooCandle[]) : row.bars;
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         cacheMap.set(sym, { bars: parsed, fresh: closeIsCurrent(row.updated_at) });
       }
     }
@@ -232,48 +311,62 @@ export const scanDualMaDatabase = createServerFn({ method: "GET" })
       const ticker = row.ticker.trim().toUpperCase();
       if (!ticker) continue;
       const hit = cacheMap.get(ticker);
-      if (!data.force && hit && hit.fresh && hit.bars.length >= 120) {
-        const item = buildScannerItem(ticker, row.name, row.brief, hit.bars);
-        if (item) items.push(item);
+      if (!data.force && hit && hit.fresh && (timeframe === "1wk" || hit.bars.length >= 120)) {
+        if (hit.bars.length > 0) {
+          const item = buildScannerItem(ticker, row.name, row.brief, hit.bars, timeframe);
+          if (item) items.push(item);
+        }
         continue;
       }
       needFetch.push({ ticker, name: row.name, brief: row.brief });
     }
 
-    // Bounded concurrency pool (8 workers) for missing / stale DB tickers
+    // Bounded concurrency pool (10 workers) for missing / stale DB tickers
     let cursor = 0;
     const worker = async () => {
       while (cursor < needFetch.length) {
         const current = needFetch[cursor];
         cursor += 1;
         try {
-          let candles = await yahooCandles(current.ticker);
+          let candles =
+            timeframe === "1wk"
+              ? await fetchYahooWeeklyCandles(current.ticker)
+              : await yahooCandles(current.ticker);
           if (candles.length > 0) {
-            await sql`
-              insert into candle_cache (ticker, bars, updated_at)
-              values (${current.ticker}, ${JSON.stringify(candles)}::jsonb, now())
-              on conflict (ticker) do update
-              set bars = excluded.bars, updated_at = now()
-            `;
+            if (timeframe === "1wk") {
+              await sql`
+                insert into candle_cache_weekly (ticker, bars, updated_at)
+                values (${current.ticker}, ${JSON.stringify(candles)}::jsonb, now())
+                on conflict (ticker) do update
+                set bars = excluded.bars, updated_at = now()
+              `;
+            } else {
+              await sql`
+                insert into candle_cache (ticker, bars, updated_at)
+                values (${current.ticker}, ${JSON.stringify(candles)}::jsonb, now())
+                on conflict (ticker) do update
+                set bars = excluded.bars, updated_at = now()
+              `;
+            }
           } else {
             // Fallback to existing cached candles if Yahoo temporarily failed
             candles = cacheMap.get(current.ticker)?.bars ?? [];
           }
           if (candles.length > 0) {
-            const item = buildScannerItem(current.ticker, current.name, current.brief, candles);
+            const item = buildScannerItem(current.ticker, current.name, current.brief, candles, timeframe);
             if (item) items.push(item);
           }
         } catch {
           const fallback = cacheMap.get(current.ticker)?.bars ?? [];
           if (fallback.length > 0) {
-            const item = buildScannerItem(current.ticker, current.name, current.brief, fallback);
+            const item = buildScannerItem(current.ticker, current.name, current.brief, fallback, timeframe);
             if (item) items.push(item);
           }
         }
       }
     };
 
-    const concurrency = Math.min(8, needFetch.length);
+    const concurrency = Math.min(10, needFetch.length);
     if (concurrency > 0) {
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
     }
@@ -281,11 +374,12 @@ export const scanDualMaDatabase = createServerFn({ method: "GET" })
     items.sort((a, b) => a.ticker.localeCompare(b.ticker));
 
     const payload: DualMaScannerPayload = {
+      timeframe,
       totalDbTickers: rows.length,
       scannedCount: items.length,
       fetchedAt: new Date().toISOString(),
       items,
     };
-    scannerCache = { payload, expiresAt: now + SCANNER_MEMORY_TTL_MS };
+    scannerCache[timeframe] = { payload, expiresAt: now + SCANNER_MEMORY_TTL_MS };
     return payload;
   });
