@@ -12,11 +12,13 @@ import {
   TickMarkType,
   type IChartApi,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type LogicalRange,
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
 import {
+  analyzeDualMa,
   computeDeductionAt,
   DUAL_MA_COLORS,
   explainTocAt,
@@ -26,6 +28,22 @@ import {
   type TocExplanation,
 } from "@/lib/dual-ma-core";
 import { DeductionPrimitive, type DeductionRayVisibility, type ZoneBand } from "@/lib/deduction-primitive";
+import {
+  clampReplayRange,
+  closeReplayPosition,
+  computeReplayStats,
+  pickRandomReplayRange,
+  type ReplayClosedTrade,
+  type ReplayPhase,
+  type ReplayPosition,
+  type ReplayTradeSide,
+} from "@/lib/replay-core";
+import { ReplayOverlayPrimitive } from "@/lib/replay-primitive";
+import {
+  DualMaReplayBar,
+  DualMaReplaySummaryModal,
+  type ReplaySpeed,
+} from "@/components/dual-ma-replay-bar";
 import {
   ChartDrawingsPrimitive,
   type ChartDrawing,
@@ -600,12 +618,38 @@ export function DualMaChart({
   const diffChartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick", Time> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram", Time> | null>(null);
+  const diffSeriesRef = useRef<ISeriesApi<"Histogram", Time> | null>(null);
   const emaSeriesRefs = useRef<Array<ISeriesApi<"Line", Time>>>([]);
   const maSeriesRefs = useRef<Array<ISeriesApi<"Line", Time>>>([]);
+  const maLineMapRef = useRef<Record<MaLineKey, ISeriesApi<"Line", Time>> | null>(null);
+  const markersApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const primitiveRef = useRef<DeductionPrimitive | null>(null);
   const vrvpPrimitiveRef = useRef<VrvpPrimitive | null>(null);
   const drawingsPrimitiveRef = useRef<ChartDrawingsPrimitive | null>(null);
+  const replayPrimitiveRef = useRef<ReplayOverlayPrimitive | null>(null);
   const savedRangeRef = useRef<LogicalRange | null>(null);
+  const prevReplayPhaseRef = useRef<ReplayPhase>("idle");
+  const prevReplayIdxRef = useRef<number>(-1);
+
+  // TradingView-style Bar Replay state (for review & drill practice)
+  const [replayPhase, setReplayPhase] = useState<ReplayPhase>("idle");
+  const [replayStartIdx, setReplayStartIdx] = useState<number>(0);
+  const [replayEndIdx, setReplayEndIdx] = useState<number>(0);
+  const [replayIdx, setReplayIdx] = useState<number>(0);
+  const [isAutoPlaying, setIsAutoPlaying] = useState<boolean>(false);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(1);
+  const [openPosition, setOpenPosition] = useState<ReplayPosition | null>(null);
+  const [closedTrades, setClosedTrades] = useState<ReplayClosedTrade[]>([]);
+  const [summaryModalOpen, setSummaryModalOpen] = useState<boolean>(false);
+
+  const replayPhaseRef = useRef<ReplayPhase>(replayPhase);
+  replayPhaseRef.current = replayPhase;
+  const replayStartIdxRef = useRef<number>(replayStartIdx);
+  replayStartIdxRef.current = replayStartIdx;
+  const replayEndIdxRef = useRef<number>(replayEndIdx);
+  replayEndIdxRef.current = replayEndIdx;
+  const replayFullBarsRef = useRef<DualMaBar[]>(analysis.bars);
+  replayFullBarsRef.current = analysis.bars;
 
   const [legendOpen, setLegendOpen] = useState<boolean>(false);
   const [vrvpProfile, setVrvpProfile] = useState<VrvpProfile | null>(null);
@@ -821,50 +865,288 @@ export function DualMaChart({
   const onSyncPinMsRef = useRef(onSyncPinMs);
   onSyncPinMsRef.current = onSyncPinMs;
 
-  // Reset saved zoom range when ticker or timeframe changes
+  // Reset saved zoom range & replay session when ticker or timeframe changes
   useEffect(() => {
     lastCrosshairIdxRef.current = null;
     savedRangeRef.current = null;
+    setReplayPhase("idle");
+    setIsAutoPlaying(false);
+    setOpenPosition(null);
+    setClosedTrades([]);
+    setSummaryModalOpen(false);
+    prevReplayPhaseRef.current = "idle";
+    prevReplayIdxRef.current = -1;
   }, [ticker, analysis.timeframe]);
+
+  // Zero-spoiler replay analysis: during active replay, compute ALL indicators strictly on bars[0..replayIdx]
+  const displayAnalysis = useMemo<DualMaAnalysis>(() => {
+    if (replayPhase !== "playing" || analysis.bars.length === 0) return analysis;
+    const endSlice = Math.max(1, Math.min(analysis.bars.length, replayIdx + 1));
+    return analyzeDualMa(analysis.bars.slice(0, endSlice), analysis.timeframe);
+  }, [analysis, replayIdx, replayPhase]);
+
+  const displayLtfBars = useMemo<DualMaBar[] | undefined>(() => {
+    if (!ltfBars) return undefined;
+    if (replayPhase !== "playing" || displayAnalysis.bars.length === 0) return ltfBars;
+    const cutoffMs = displayAnalysis.bars[displayAnalysis.bars.length - 1].t;
+    return ltfBars.filter((b) => b.t <= cutoffMs);
+  }, [displayAnalysis.bars, ltfBars, replayPhase]);
+
+  const replayStats = useMemo(
+    () =>
+      computeReplayStats(
+        analysis.bars,
+        replayStartIdx,
+        replayPhase === "playing" ? replayIdx : Math.max(0, analysis.bars.length - 1),
+        closedTrades,
+        openPosition,
+      ),
+    [analysis.bars, closedTrades, openPosition, replayIdx, replayPhase, replayStartIdx],
+  );
+
+  const handleEnterPicking = useCallback(() => {
+    const n = analysis.bars.length;
+    if (n < 5) return;
+    setActiveTool("none");
+    setDraftDrawing(null);
+    draftStartRef.current = null;
+    setSelectedDrawingId(null);
+    setIsAutoPlaying(false);
+    setOpenPosition(null);
+    setClosedTrades([]);
+    setSummaryModalOpen(false);
+    const defaultSpan = Math.min(60, Math.max(10, Math.floor(n * 0.35)));
+    const { startIdx, endIdx } = clampReplayRange(n, Math.max(0, n - 1 - defaultSpan), n - 1);
+    setReplayStartIdx(startIdx);
+    setReplayEndIdx(endIdx);
+    setReplayIdx(startIdx);
+    setReplayPhase("picking-start");
+  }, [analysis.bars.length]);
+
+  const handleStartReplay = useCallback(
+    (customStart?: number, customEnd?: number) => {
+      const n = analysis.bars.length;
+      if (n < 3) return;
+      const { startIdx, endIdx } = clampReplayRange(
+        n,
+        customStart ?? replayStartIdxRef.current,
+        customEnd ?? replayEndIdxRef.current,
+      );
+      setReplayStartIdx(startIdx);
+      setReplayEndIdx(endIdx);
+      setReplayIdx(startIdx);
+      setOpenPosition(null);
+      setClosedTrades([]);
+      setSummaryModalOpen(false);
+      setIsAutoPlaying(false);
+      onSyncPinMsRef.current(null);
+      setReplayPhase("playing");
+    },
+    [analysis.bars.length],
+  );
+
+  const handleConfirmExitReplay = useCallback(() => {
+    setIsAutoPlaying(false);
+    setSummaryModalOpen(false);
+    setOpenPosition(null);
+    setClosedTrades([]);
+    setReplayPhase("idle");
+  }, []);
+
+  const handleRequestExitReplay = useCallback(() => {
+    setIsAutoPlaying(false);
+    if (replayPhaseRef.current === "playing" && (closedTrades.length > 0 || openPosition != null)) {
+      setSummaryModalOpen(true);
+      return;
+    }
+    handleConfirmExitReplay();
+  }, [closedTrades.length, handleConfirmExitReplay, openPosition]);
+
+  const handleToggleReplayButton = useCallback(() => {
+    if (replayPhaseRef.current === "idle") {
+      handleEnterPicking();
+    } else if (replayPhaseRef.current === "playing") {
+      handleRequestExitReplay();
+    } else {
+      handleConfirmExitReplay();
+    }
+  }, [handleConfirmExitReplay, handleEnterPicking, handleRequestExitReplay]);
+
+  const handleStepNext = useCallback(() => {
+    setReplayIdx((prev) => {
+      const end = replayEndIdxRef.current;
+      if (prev >= end) {
+        setIsAutoPlaying(false);
+        return prev;
+      }
+      const next = prev + 1;
+      if (next >= end) {
+        setIsAutoPlaying(false);
+        setSummaryModalOpen(true);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleStepPrev = useCallback(() => {
+    setIsAutoPlaying(false);
+    setReplayIdx((prev) => {
+      const start = replayStartIdxRef.current;
+      if (prev <= start) return prev;
+      const next = prev - 1;
+      setOpenPosition((cur) => (cur && cur.entryIndex > next ? null : cur));
+      setClosedTrades((list) => list.filter((t) => t.exitIndex <= next));
+      return next;
+    });
+  }, []);
+
+  const handleOpenReplayPosition = useCallback(
+    (side: ReplayTradeSide) => {
+      if (replayPhaseRef.current !== "playing" || openPosition != null) return;
+      const bar = analysis.bars[replayIdx];
+      if (!bar) return;
+      setOpenPosition({
+        side,
+        entryIndex: replayIdx,
+        entryTime: bar.time,
+        entryLabel: bar.label,
+        entryPrice: bar.c,
+      });
+    },
+    [analysis.bars, openPosition, replayIdx],
+  );
+
+  const handleCloseReplayPosition = useCallback(() => {
+    if (replayPhaseRef.current !== "playing" || !openPosition) return;
+    const bar = analysis.bars[replayIdx];
+    if (!bar) return;
+    const closed = closeReplayPosition(
+      openPosition,
+      bar,
+      replayIdx,
+      `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    );
+    setClosedTrades((prev) => [...prev, closed]);
+    setOpenPosition(null);
+  }, [analysis.bars, openPosition, replayIdx]);
+
+  const handleQuickRange = useCallback(
+    (spanBars: number) => {
+      const n = analysis.bars.length;
+      if (n < 3) return;
+      const { startIdx, endIdx } = clampReplayRange(n, Math.max(0, n - 1 - spanBars), n - 1);
+      setReplayStartIdx(startIdx);
+      setReplayEndIdx(endIdx);
+    },
+    [analysis.bars.length],
+  );
+
+  const handleRandomRange = useCallback(() => {
+    const picked = pickRandomReplayRange(analysis.bars.length);
+    if (!picked) return;
+    setReplayStartIdx(picked.startIdx);
+    setReplayEndIdx(picked.endIdx);
+  }, [analysis.bars.length]);
+
+  const handleStartReplayRef = useRef(handleStartReplay);
+  handleStartReplayRef.current = handleStartReplay;
+
+  // Auto-play interval during active replay
+  useEffect(() => {
+    if (replayPhase !== "playing" || !isAutoPlaying) return;
+    const ms =
+      replaySpeed === 0.5 ? 1200 : replaySpeed === 1 ? 700 : replaySpeed === 2 ? 380 : 200;
+    const id = window.setInterval(() => {
+      handleStepNext();
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [handleStepNext, isAutoPlaying, replayPhase, replaySpeed]);
+
+  // Keyboard shortcuts during Bar Replay: Right/Space = Next Bar, Left = Prev Bar, ESC = Exit/Close
+  useEffect(() => {
+    if (replayPhase === "idle") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (summaryModalOpen) {
+          setSummaryModalOpen(false);
+        } else if (syncedPinnedMsRef.current !== null) {
+          onSyncPinMsRef.current(null);
+        } else if (replayPhase === "playing") {
+          handleRequestExitReplay();
+        } else {
+          handleConfirmExitReplay();
+        }
+        return;
+      }
+      if (replayPhase !== "playing" || summaryModalOpen) return;
+      if (event.key === "ArrowRight" || event.key === " ") {
+        event.preventDefault();
+        handleStepNext();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        handleStepPrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    handleConfirmExitReplay,
+    handleRequestExitReplay,
+    handleStepNext,
+    handleStepPrev,
+    replayPhase,
+    summaryModalOpen,
+  ]);
 
   const timeIndexMap = useMemo(() => {
     const map = new Map<string | number, number>();
-    analysis.bars.forEach((bar, idx) => {
+    displayAnalysis.bars.forEach((bar, idx) => {
       map.set(bar.time, idx);
     });
     return map;
-  }, [analysis.bars]);
+  }, [displayAnalysis.bars]);
 
   const timeIndexMapRef = useRef(timeIndexMap);
   timeIndexMapRef.current = timeIndexMap;
 
-  const analysisRef = useRef(analysis);
-  analysisRef.current = analysis;
+  const analysisRef = useRef(displayAnalysis);
+  analysisRef.current = displayAnalysis;
 
   // Compute synchronized reference bar index for this chart
   const activeIdx = useMemo(() => {
-    const maxIdx = analysis.bars.length - 1;
+    const maxIdx = displayAnalysis.bars.length - 1;
     if (maxIdx < 0) return -1;
     const syncMs = syncedPinnedMs ?? syncedHoverMs;
     if (syncMs != null) {
-      const matched = findBarIndexForSyncMs(analysis.bars, syncMs);
+      const matched = findBarIndexForSyncMs(displayAnalysis.bars, syncMs);
       return matched ?? maxIdx;
     }
     return maxIdx;
-  }, [analysis.bars, syncedHoverMs, syncedPinnedMs]);
+  }, [displayAnalysis.bars, syncedHoverMs, syncedPinnedMs]);
 
   const isPinned = syncedPinnedMs !== null;
 
   const activeDeduction = useMemo(() => {
     if (activeIdx < 0) return null;
-    return computeDeductionAt(analysis.bars, analysis.ma20, analysis.ema20, activeIdx);
-  }, [activeIdx, analysis.bars, analysis.ema20, analysis.ma20]);
+    return computeDeductionAt(displayAnalysis.bars, displayAnalysis.ma20, displayAnalysis.ema20, activeIdx);
+  }, [activeIdx, displayAnalysis.bars, displayAnalysis.ema20, displayAnalysis.ma20]);
 
   const buildCandleData = useCallback(
     (useToc: boolean) =>
-      analysis.bars.map((bar, i) => {
+      displayAnalysis.bars.map((bar, i) => {
         if (useToc) {
-          const c = analysis.toc[i]?.color ?? DUAL_MA_COLORS.tocNeutral;
+          const c = displayAnalysis.toc[i]?.color ?? DUAL_MA_COLORS.tocNeutral;
           return {
             time: bar.time as Time,
             open: bar.o,
@@ -889,19 +1171,19 @@ export function DualMaChart({
           borderColor: c,
         };
       }),
-    [analysis.bars, analysis.toc],
+    [displayAnalysis.bars, displayAnalysis.toc],
   );
 
   const buildVolumeData = useCallback(
     () =>
-      analysis.bars.map((bar, i) => {
+      displayAnalysis.bars.map((bar, i) => {
         const isUp =
           bar.c > bar.o
             ? true
             : bar.c < bar.o
               ? false
               : i > 0
-                ? bar.c >= analysis.bars[i - 1].c
+                ? bar.c >= displayAnalysis.bars[i - 1].c
                 : true;
         return {
           time: bar.time as Time,
@@ -909,21 +1191,41 @@ export function DualMaChart({
           color: isUp ? "rgba(38, 166, 154, 0.45)" : "rgba(239, 83, 80, 0.45)",
         };
       }),
-    [analysis.bars],
+    [displayAnalysis.bars],
   );
 
-  // Build deduplicated series markers
+  const buildDiffData = useCallback(
+    () =>
+      displayAnalysis.bars.map((bar, i) => {
+        const v = displayAnalysis.diff120[i];
+        if (v == null || !Number.isFinite(v)) {
+          return { time: bar.time as Time };
+        }
+        const color =
+          v <= -50
+            ? "#C6613F"
+            : v >= 50
+              ? "#D97706"
+              : v >= 0
+                ? "rgba(41, 171, 135, 0.72)"
+                : "rgba(91, 155, 213, 0.78)";
+        return { time: bar.time as Time, value: v, color };
+      }),
+    [displayAnalysis.bars, displayAnalysis.diff120],
+  );
+
+  // Build deduplicated series markers (+ simulated replay buy/sell/exit markers)
   const seriesMarkers = useMemo<SeriesMarker<Time>[]>(() => {
     const raw: Array<{ idx: number; marker: SeriesMarker<Time> }> = [];
-    const bars = analysis.bars;
+    const bars = displayAnalysis.bars;
 
     const activeTwoBConfirmIdx =
-      analysis.activeTwoB && analysis.activeTwoB.qualified
-        ? (analysis.activeTwoB.idxConfirm ?? analysis.activeTwoB.idxRecover)
+      displayAnalysis.activeTwoB && displayAnalysis.activeTwoB.qualified
+        ? (displayAnalysis.activeTwoB.idxConfirm ?? displayAnalysis.activeTwoB.idxRecover)
         : -1;
 
-    if (analysis.activeTwoB && analysis.activeTwoB.qualified) {
-      const s = analysis.activeTwoB;
+    if (displayAnalysis.activeTwoB && displayAnalysis.activeTwoB.qualified) {
+      const s = displayAnalysis.activeTwoB;
       raw.push({
         idx: s.idxA,
         marker: {
@@ -967,7 +1269,7 @@ export function DualMaChart({
       raw.push({ idx, marker });
     };
 
-    for (const ev of analysis.events) {
+    for (const ev of displayAnalysis.events) {
       if (ev.index < minIdx) continue;
       if (ev.kind === "two-b") continue;
       if (ev.kind === "post-false-2b" && ev.index === activeTwoBConfirmIdx) continue;
@@ -990,9 +1292,51 @@ export function DualMaChart({
       }
     }
 
+    // Add simulated trade entry/exit markers during active replay
+    if (replayPhase === "playing") {
+      for (const tr of closedTrades) {
+        if (tr.entryIndex < bars.length) {
+          raw.push({
+            idx: tr.entryIndex,
+            marker: {
+              time: tr.entryTime as Time,
+              position: tr.side === "long" ? "belowBar" : "aboveBar",
+              color: tr.side === "long" ? "#15803D" : "#DC2626",
+              shape: tr.side === "long" ? "arrowUp" : "arrowDown",
+              text: `${tr.side === "long" ? "多" : "空"} $${tr.entryPrice.toFixed(2)}`,
+            },
+          });
+        }
+        if (tr.exitIndex < bars.length) {
+          raw.push({
+            idx: tr.exitIndex,
+            marker: {
+              time: tr.exitTime as Time,
+              position: tr.side === "long" ? "aboveBar" : "belowBar",
+              color: tr.returnPct >= 0 ? "#15803D" : "#DC2626",
+              shape: "circle",
+              text: `平 ${tr.returnPct >= 0 ? "+" : ""}${tr.returnPct.toFixed(1)}%`,
+            },
+          });
+        }
+      }
+      if (openPosition && openPosition.entryIndex < bars.length) {
+        raw.push({
+          idx: openPosition.entryIndex,
+          marker: {
+            time: openPosition.entryTime as Time,
+            position: openPosition.side === "long" ? "belowBar" : "aboveBar",
+            color: openPosition.side === "long" ? "#15803D" : "#DC2626",
+            shape: openPosition.side === "long" ? "arrowUp" : "arrowDown",
+            text: `${openPosition.side === "long" ? "多" : "空"} $${openPosition.entryPrice.toFixed(2)}`,
+          },
+        });
+      }
+    }
+
     raw.sort((a, b) => a.idx - b.idx);
     return raw.map((r) => r.marker);
-  }, [analysis.activeTwoB, analysis.bars, analysis.events]);
+  }, [closedTrades, displayAnalysis.activeTwoB, displayAnalysis.bars, displayAnalysis.events, openPosition, replayPhase]);
 
   const chartHeight = isFocused
     ? effectiveShowDiff120
@@ -1126,6 +1470,7 @@ export function DualMaChart({
     };
     maSeriesRefs.current = [maLineByKey.ma120, maLineByKey.ma60, maLineByKey.ma20];
     emaSeriesRefs.current = [maLineByKey.ema120, maLineByKey.ema60, maLineByKey.ema20];
+    maLineMapRef.current = maLineByKey;
 
     highlightedMaKeyRef.current = null;
     let applyingHighlight = false;
@@ -1154,9 +1499,8 @@ export function DualMaChart({
       }
     };
 
-    if (seriesMarkers.length > 0) {
-      createSeriesMarkers(candleSeries, seriesMarkers);
-    }
+    const markersApi = createSeriesMarkers(candleSeries, seriesMarkers);
+    markersApiRef.current = markersApi;
 
     const vrvpPrimitive = new VrvpPrimitive(
       {
@@ -1199,6 +1543,10 @@ export function DualMaChart({
     const drawingsPrimitive = new ChartDrawingsPrimitive();
     candleSeries.attachPrimitive(drawingsPrimitive);
     drawingsPrimitiveRef.current = drawingsPrimitive;
+
+    const replayPrimitive = new ReplayOverlayPrimitive();
+    candleSeries.attachPrimitive(replayPrimitive);
+    replayPrimitiveRef.current = replayPrimitive;
 
     // Dedicated synchronized DIFF(120) sub-chart placed BELOW the fixed date+weekday axis!
     let diffChart: IChartApi | null = null;
@@ -1314,6 +1662,7 @@ export function DualMaChart({
     chartRef.current = chart;
     diffChartRef.current = diffChart;
     candleSeriesRef.current = candleSeries;
+    diffSeriesRef.current = diffSeries;
     primitiveRef.current = primitive;
     vrvpPrimitiveRef.current = vrvpPrimitive;
 
@@ -1628,6 +1977,45 @@ export function DualMaChart({
         const localY = event.clientY - rect.top;
         const maxPane0Y = Math.max(0, rect.height - 28);
         if (localX >= 0 && localX <= rect.width && localY >= 0 && localY <= maxPane0Y) {
+          // TradingView-style click-on-chart picking for Bar Replay start/end wave
+          const rPhase = replayPhaseRef.current;
+          if (rPhase === "picking-start" || rPhase === "picking-end") {
+            const fullBars = replayFullBarsRef.current;
+            let clickedIdx = lastCrosshairIdxRef.current;
+            if (clickedIdx == null) {
+              const logical = chart.timeScale().coordinateToLogical(localX);
+              if (logical != null) {
+                clickedIdx = Math.max(0, Math.min(fullBars.length - 1, Math.round(logical)));
+              }
+            }
+            if (clickedIdx != null && fullBars.length >= 3) {
+              if (rPhase === "picking-start") {
+                const clampedStart = Math.max(0, Math.min(fullBars.length - 2, clickedIdx));
+                const nextEnd =
+                  replayEndIdxRef.current > clampedStart
+                    ? replayEndIdxRef.current
+                    : fullBars.length - 1;
+                setReplayStartIdx(clampedStart);
+                setReplayEndIdx(nextEnd);
+                setReplayIdx(clampedStart);
+                setReplayPhase("picking-end");
+              } else {
+                const curStart = replayStartIdxRef.current;
+                if (clickedIdx <= curStart) {
+                  // Clicking to the left of start updates start cleanly
+                  const clampedStart = Math.max(0, Math.min(fullBars.length - 2, clickedIdx));
+                  setReplayStartIdx(clampedStart);
+                  setReplayIdx(clampedStart);
+                } else {
+                  const clampedEnd = Math.min(fullBars.length - 1, clickedIdx);
+                  setReplayEndIdx(clampedEnd);
+                  handleStartReplayRef.current(curStart, clampedEnd);
+                }
+              }
+            }
+            return;
+          }
+
           const hitId = drawingsPrimitive.findHitDrawingId(localX, localY, 8);
           setSelectedDrawingId(hitId);
         }
@@ -1662,6 +2050,20 @@ export function DualMaChart({
     const handleMouseLeave = () => {
       lastCrosshairIdxRef.current = null;
       clearHoveredMa();
+      const rPhase = replayPhaseRef.current;
+      if (rPhase === "picking-start" || rPhase === "picking-end") {
+        const startBar = replayFullBarsRef.current[replayStartIdxRef.current] ?? null;
+        replayPrimitive.setState({
+          phase: rPhase,
+          hoverTime: null,
+          hoverLabel: "",
+          startTime: rPhase === "picking-end" && startBar ? (startBar.time as Time) : null,
+          startLabel: rPhase === "picking-end" && startBar ? startBar.label : "",
+          openEntryPrice: null,
+          openSide: null,
+          openReturnPct: null,
+        });
+      }
       if (syncedPinnedMsRef.current !== null) return;
       onSyncHoverMsRef.current(null);
     };
@@ -1691,6 +2093,24 @@ export function DualMaChart({
         }
       }
       lastCrosshairIdxRef.current = idx;
+
+      // Live 60fps TradingView scissor preview during Bar Replay range picking
+      const rPhase = replayPhaseRef.current;
+      if (rPhase === "picking-start" || rPhase === "picking-end") {
+        const fullBars = replayFullBarsRef.current;
+        const hoverBar = idx != null ? fullBars[idx] : null;
+        const startBar = fullBars[replayStartIdxRef.current] ?? null;
+        replayPrimitive.setState({
+          phase: rPhase,
+          hoverTime: hoverBar ? (hoverBar.time as Time) : null,
+          hoverLabel: hoverBar?.label ?? "",
+          startTime: rPhase === "picking-end" && startBar ? (startBar.time as Time) : null,
+          startLabel: rPhase === "picking-end" && startBar ? startBar.label : "",
+          openEntryPrice: null,
+          openSide: null,
+          openReturnPct: null,
+        });
+      }
 
       // Detect mouse hovering over any visible EMA / MA line (interpolated pixel hit-test)
       const curAnalysis = analysisRef.current;
@@ -1831,7 +2251,13 @@ export function DualMaChart({
     });
 
     const handleDblClick = (event: MouseEvent) => {
-      if (activeToolRef.current !== "none") return;
+      if (
+        activeToolRef.current !== "none" ||
+        replayPhaseRef.current === "picking-start" ||
+        replayPhaseRef.current === "picking-end"
+      ) {
+        return;
+      }
       if (wasDrag) {
         wasDrag = false;
         return;
@@ -1899,23 +2325,122 @@ export function DualMaChart({
       diffChartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      diffSeriesRef.current = null;
       maSeriesRefs.current = [];
       emaSeriesRefs.current = [];
+      maLineMapRef.current = null;
+      markersApiRef.current = null;
       primitiveRef.current = null;
       vrvpPrimitiveRef.current = null;
       drawingsPrimitiveRef.current = null;
+      replayPrimitiveRef.current = null;
       hasHoveredMaTipRef.current = false;
       setHoveredMaTip(null);
     };
-    // Intentionally omit tocEnabled, showEma, showMa, rayVisibility so toggling updates in-place cleanly
+    // Intentionally omit displayAnalysis, tocEnabled, showEma, showMa, rayVisibility, seriesMarkers
+    // so replay stepping & indicator toggles update strictly in-place with zero flicker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analysis, chartHeight, diffChartHeight, effectiveShowDiff120, isFocused, isIntraday, seriesMarkers]);
+  }, [analysis, chartHeight, diffChartHeight, effectiveShowDiff120, isFocused, isIntraday]);
 
-  // Update TOC candle colors in-place (volume stays classic green/red by up/down)
+  // Zero-flicker in-place sync for Candles, Volume, 6 MA/EMA lines, DIFF(120), Markers & Replay Viewport!
   useEffect(() => {
-    if (!candleSeriesRef.current || analysis.bars.length === 0) return;
-    candleSeriesRef.current.setData(buildCandleData(tocEnabled));
-  }, [analysis.bars.length, buildCandleData, tocEnabled]);
+    const candleSeries = candleSeriesRef.current;
+    const chart = chartRef.current;
+    if (!candleSeries || !chart || displayAnalysis.bars.length === 0) return;
+
+    candleSeries.setData(buildCandleData(tocEnabled));
+    volumeSeriesRef.current?.setData(buildVolumeData());
+
+    const lineMap = maLineMapRef.current;
+    if (lineMap) {
+      const syncLine = (key: MaLineKey, values: Array<number | null>) => {
+        const data: Array<{ time: Time; value: number }> = [];
+        for (let i = 0; i < displayAnalysis.bars.length; i += 1) {
+          const v = values[i];
+          if (v != null && Number.isFinite(v)) {
+            data.push({ time: displayAnalysis.bars[i].time as Time, value: v });
+          }
+        }
+        lineMap[key].setData(data);
+      };
+      syncLine("ma120", displayAnalysis.ma120);
+      syncLine("ma60", displayAnalysis.ma60);
+      syncLine("ma20", displayAnalysis.ma20);
+      syncLine("ema120", displayAnalysis.ema120);
+      syncLine("ema60", displayAnalysis.ema60);
+      syncLine("ema20", displayAnalysis.ema20);
+    }
+
+    diffSeriesRef.current?.setData(buildDiffData());
+    markersApiRef.current?.setMarkers(seriesMarkers);
+
+    // Smart viewport positioning on Replay start / step / exit (never resets user's custom zoom mid-replay!)
+    const prevPhase = prevReplayPhaseRef.current;
+    const prevIdx = prevReplayIdxRef.current;
+
+    if (replayPhase === "playing" && prevPhase !== "playing") {
+      const lookback = isFocused ? 72 : 54;
+      const targetRange = {
+        from: Math.max(0, replayIdx - lookback),
+        to: replayIdx + 12,
+      } as LogicalRange;
+      chart.timeScale().setVisibleLogicalRange(targetRange);
+      diffChartRef.current?.timeScale().setVisibleLogicalRange(targetRange);
+    } else if (replayPhase === "playing" && prevIdx >= 0 && replayIdx !== prevIdx) {
+      const curRange = chart.timeScale().getVisibleLogicalRange();
+      if (curRange) {
+        const delta = replayIdx - prevIdx;
+        if (delta > 0 && curRange.to < replayIdx + 5) {
+          const nextRange = {
+            from: curRange.from + delta,
+            to: Math.max(curRange.to + delta, replayIdx + 6),
+          } as LogicalRange;
+          chart.timeScale().setVisibleLogicalRange(nextRange);
+          diffChartRef.current?.timeScale().setVisibleLogicalRange(nextRange);
+        }
+      }
+    } else if (replayPhase === "idle" && prevPhase === "playing") {
+      const fullLen = analysis.bars.length;
+      const restoreRange = {
+        from: Math.max(0, fullLen - (isFocused ? 105 : 82)),
+        to: fullLen + 6,
+      } as LogicalRange;
+      chart.timeScale().setVisibleLogicalRange(restoreRange);
+      diffChartRef.current?.timeScale().setVisibleLogicalRange(restoreRange);
+    }
+
+    prevReplayPhaseRef.current = replayPhase;
+    prevReplayIdxRef.current = replayPhase === "playing" ? replayIdx : -1;
+    vrvpPrimitiveRef.current?.updateAllViews();
+  }, [
+    analysis.bars.length,
+    buildCandleData,
+    buildDiffData,
+    buildVolumeData,
+    displayAnalysis,
+    isFocused,
+    replayIdx,
+    replayPhase,
+    seriesMarkers,
+    tocEnabled,
+  ]);
+
+  // Sync ReplayOverlayPrimitive (picking scissor markers + open position cost line)
+  useEffect(() => {
+    const rp = replayPrimitiveRef.current;
+    if (!rp) return;
+    const startBar = analysis.bars[replayStartIdx] ?? null;
+    rp.setState({
+      phase: replayPhase,
+      hoverTime: null,
+      hoverLabel: "",
+      startTime: replayPhase === "picking-end" && startBar ? (startBar.time as Time) : null,
+      startLabel: replayPhase === "picking-end" && startBar ? startBar.label : "",
+      openEntryPrice: replayPhase === "playing" && openPosition ? openPosition.entryPrice : null,
+      openSide: replayPhase === "playing" && openPosition ? openPosition.side : null,
+      openReturnPct: replayPhase === "playing" && openPosition ? replayStats.openReturnPct : null,
+    });
+  }, [analysis.bars, openPosition, replayPhase, replayStartIdx, replayStats.openReturnPct]);
 
   // Toggle Volume overlay visibility & bottom headroom in-place without recreating chart
   useEffect(() => {
@@ -1959,9 +2484,9 @@ export function DualMaChart({
   // Update VRVP 筹码峰 in-place without recreating chart
   useEffect(() => {
     vrvpPrimitiveRef.current?.setConfig({
-      bars: analysis.bars,
-      ltfBars,
-      timeframe: analysis.timeframe,
+      bars: displayAnalysis.bars,
+      ltfBars: displayLtfBars,
+      timeframe: displayAnalysis.timeframe,
       visible: showVrvp,
       options: {
         ...DEFAULT_VRVP_OPTIONS,
@@ -1969,7 +2494,7 @@ export function DualMaChart({
         showVaLines: vrvpShowVaLines,
       },
     });
-  }, [analysis.bars, analysis.timeframe, ltfBars, showVrvp, vrvpPlacement, vrvpShowVaLines]);
+  }, [displayAnalysis.bars, displayAnalysis.timeframe, displayLtfBars, showVrvp, vrvpPlacement, vrvpShowVaLines]);
 
   // Sync drawings primitive state and disable drag-pan while drawing
   useEffect(() => {
@@ -1995,34 +2520,34 @@ export function DualMaChart({
   useEffect(() => {
     if (!primitiveRef.current || activeIdx < 0) return;
     primitiveRef.current.setState({
-      snapshot: computeDeductionAt(analysis.bars, analysis.ma20, analysis.ema20, activeIdx),
+      snapshot: computeDeductionAt(displayAnalysis.bars, displayAnalysis.ma20, displayAnalysis.ema20, activeIdx),
       pinned: isPinned,
       rayVisibility,
-      twoB: analysis.activeTwoB,
+      twoB: displayAnalysis.activeTwoB,
       showTwoBHighlight,
       zones,
       showZones,
     });
-  }, [activeIdx, analysis.activeTwoB, analysis.bars, analysis.ema20, analysis.ma20, isPinned, rayVisibility, showTwoBHighlight, showZones, zones]);
+  }, [activeIdx, displayAnalysis.activeTwoB, displayAnalysis.bars, displayAnalysis.ema20, displayAnalysis.ma20, isPinned, rayVisibility, showTwoBHighlight, showZones, zones]);
 
-  const refBar = activeIdx >= 0 ? analysis.bars[activeIdx] : null;
-  const refToc = activeIdx >= 0 ? analysis.toc[activeIdx] : null;
+  const refBar = activeIdx >= 0 ? displayAnalysis.bars[activeIdx] : null;
+  const refToc = activeIdx >= 0 ? displayAnalysis.toc[activeIdx] : null;
   const latestTocExplanation = useMemo(
-    () => explainTocAt(analysis, analysis.summary.refIdx),
-    [analysis],
+    () => explainTocAt(displayAnalysis, displayAnalysis.summary.refIdx),
+    [displayAnalysis],
   );
   const activeTocExplanation = useMemo(
-    () => (activeIdx >= 0 ? explainTocAt(analysis, activeIdx) : latestTocExplanation),
-    [activeIdx, analysis, latestTocExplanation],
+    () => (activeIdx >= 0 ? explainTocAt(displayAnalysis, activeIdx) : latestTocExplanation),
+    [activeIdx, displayAnalysis, latestTocExplanation],
   );
-  const refEma20 = activeIdx >= 0 ? analysis.ema20[activeIdx] : null;
-  const refEma60 = activeIdx >= 0 ? analysis.ema60[activeIdx] : null;
-  const refEma120 = activeIdx >= 0 ? analysis.ema120[activeIdx] : null;
-  const refMa20 = activeIdx >= 0 ? analysis.ma20[activeIdx] : null;
-  const refMa60 = activeIdx >= 0 ? analysis.ma60[activeIdx] : null;
-  const refMa120 = activeIdx >= 0 ? analysis.ma120[activeIdx] : null;
-  const refDiff120 = activeIdx >= 0 ? analysis.diff120[activeIdx] : null;
-  const summary = analysis.summary;
+  const refEma20 = activeIdx >= 0 ? displayAnalysis.ema20[activeIdx] : null;
+  const refEma60 = activeIdx >= 0 ? displayAnalysis.ema60[activeIdx] : null;
+  const refEma120 = activeIdx >= 0 ? displayAnalysis.ema120[activeIdx] : null;
+  const refMa20 = activeIdx >= 0 ? displayAnalysis.ma20[activeIdx] : null;
+  const refMa60 = activeIdx >= 0 ? displayAnalysis.ma60[activeIdx] : null;
+  const refMa120 = activeIdx >= 0 ? displayAnalysis.ma120[activeIdx] : null;
+  const refDiff120 = activeIdx >= 0 ? displayAnalysis.diff120[activeIdx] : null;
+  const summary = displayAnalysis.summary;
 
   const anyRayVisible = rayVisibility.r20 || rayVisibility.r60 || rayVisibility.r120;
   const supportsTwoB = analysis.timeframe !== "15m";
@@ -2112,6 +2637,29 @@ export function DualMaChart({
               双击锁定 · 4图联动
             </span>
           )}
+          <button
+            type="button"
+            disabled={analysis.bars.length < 5}
+            onClick={handleToggleReplayButton}
+            title="TradingView 风格 K 线回放复盘训练（自由选择波段 + 逐根回放 + 模拟交易收益率统计）"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors disabled:opacity-40 ${
+              replayPhase !== "idle"
+                ? "border-[#C6613F] bg-[#C6613F] text-white hover:opacity-90"
+                : "border-[#E6E1D6] bg-white text-[#141413] hover:border-[#C6613F]/50 hover:text-[#C6613F]"
+            }`}
+          >
+            <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+              <path
+                d="M7.5 3.5L3 8l4.5 4.5M12.5 3.5L8 8l4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{replayPhase !== "idle" ? "回放中" : "K线回放"}</span>
+          </button>
           {!isFullscreen ? (
             <button
               type="button"
@@ -2163,6 +2711,43 @@ export function DualMaChart({
           </button>
         </div>
       </div>
+
+      {/* TradingView-style Bar Replay Setup / Playback & Return Tracking Bar */}
+      <DualMaReplayBar
+        bars={analysis.bars}
+        phase={replayPhase}
+        startIdx={replayStartIdx}
+        endIdx={replayEndIdx}
+        currentIdx={replayIdx}
+        isAutoPlaying={isAutoPlaying}
+        speed={replaySpeed}
+        openPosition={openPosition}
+        closedTrades={closedTrades}
+        stats={replayStats}
+        onPickModeChange={(next) => setReplayPhase(next)}
+        onChangeStartIdx={(idx) => {
+          const { startIdx, endIdx } = clampReplayRange(analysis.bars.length, idx, replayEndIdx);
+          setReplayStartIdx(startIdx);
+          setReplayEndIdx(endIdx);
+          setReplayIdx(startIdx);
+        }}
+        onChangeEndIdx={(idx) => {
+          const { startIdx, endIdx } = clampReplayRange(analysis.bars.length, replayStartIdx, idx);
+          setReplayStartIdx(startIdx);
+          setReplayEndIdx(endIdx);
+        }}
+        onQuickRange={handleQuickRange}
+        onRandomRange={handleRandomRange}
+        onStartPlaying={() => handleStartReplay()}
+        onStepPrev={handleStepPrev}
+        onStepNext={handleStepNext}
+        onToggleAutoPlay={() => setIsAutoPlaying((v) => !v)}
+        onChangeSpeed={setReplaySpeed}
+        onOpenPosition={handleOpenReplayPosition}
+        onClosePosition={handleCloseReplayPosition}
+        onOpenSummary={() => setSummaryModalOpen(true)}
+        onRequestExit={handleRequestExitReplay}
+      />
 
       {/* Static Signal Alert Strip + Interactive Drawing Toolbar */}
       {(() => {
@@ -2550,7 +3135,11 @@ export function DualMaChart({
           <>
             <div
               ref={containerRef}
-              className={`w-full select-none ${isFullscreen ? "h-full" : ""} ${activeTool !== "none" ? "cursor-crosshair" : ""}`}
+              className={`w-full select-none ${isFullscreen ? "h-full" : ""} ${
+                activeTool !== "none" || replayPhase === "picking-start" || replayPhase === "picking-end"
+                  ? "cursor-crosshair"
+                  : ""
+              }`}
               style={isFullscreen ? undefined : { height: chartHeight }}
             />
 
@@ -3084,6 +3673,22 @@ export function DualMaChart({
           <span>对数坐标</span>
         </div>
       </div>
+      {summaryModalOpen && replayPhase === "playing" ? (
+        <DualMaReplaySummaryModal
+          ticker={ticker}
+          timeframeLabel={TIMEFRAME_LABELS[analysis.timeframe]}
+          startLabel={analysis.bars[replayStartIdx]?.label ?? ""}
+          currentLabel={analysis.bars[replayIdx]?.label ?? ""}
+          finished={replayIdx >= replayEndIdx}
+          stats={replayStats}
+          closedTrades={closedTrades}
+          openPosition={openPosition}
+          currentPrice={analysis.bars[replayIdx]?.c ?? 0}
+          onContinue={() => setSummaryModalOpen(false)}
+          onRestartPick={() => handleEnterPicking()}
+          onConfirmExit={handleConfirmExitReplay}
+        />
+      ) : null}
     </section>
   );
 }
