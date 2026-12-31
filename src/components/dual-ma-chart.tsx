@@ -20,11 +20,13 @@ import {
 import {
   analyzeDualMa,
   computeDeductionAt,
+  computeProjection,
   DUAL_MA_COLORS,
   explainTocAt,
   type DualMaAnalysis,
   type DualMaBar,
   type DualMaTimeframe,
+  type ProjectionScenario,
   type TocExplanation,
 } from "@/lib/dual-ma-core";
 import { DeductionPrimitive, type DeductionRayVisibility, type ZoneBand } from "@/lib/deduction-primitive";
@@ -540,6 +542,103 @@ function findBarIndexForSyncMs(bars: DualMaBar[], targetMs: number): number | nu
   return lo;
 }
 
+
+function fmtPx(n: number | null): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n >= 1000 ? n.toFixed(1) : n.toFixed(2);
+}
+
+function ProjectionPanel({
+  analysis,
+  showFlat,
+  showMildUp,
+  showMildDown,
+  onToggleFlat,
+  onToggleMildUp,
+  onToggleMildDown,
+}: {
+  analysis: DualMaAnalysis;
+  showFlat: boolean;
+  showMildUp: boolean;
+  showMildDown: boolean;
+  onToggleFlat: () => void;
+  onToggleMildUp: () => void;
+  onToggleMildDown: () => void;
+}) {
+  const result = computeProjection(
+    analysis.bars,
+    analysis.ma20,
+    analysis.ma60,
+    analysis.ma120,
+    analysis.timeframe,
+  );
+  if (!result) return null;
+  const tone =
+    result.probable === "up"
+      ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#15803D]"
+      : result.probable === "down"
+        ? "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+        : "border-[#E6E1D6] bg-[#FAF9F5] text-[#6B665C]";
+  return (
+    <div className="border-b border-[#EFECE4] bg-[#FAF9F5] px-4 py-2 text-[11px] text-[#141413]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-full border border-[#E6E1D6] bg-white px-2 py-0.5 font-semibold text-[#141413]">{result.volLabel}</span>
+        <span className={`rounded-full border px-2 py-0.5 font-semibold ${tone}`}>{result.probableLabel}</span>
+        {(
+          [
+            { on: showFlat, label: "横盘", toggle: onToggleFlat, color: "#8A8377" },
+            { on: showMildUp, label: "温和上", toggle: onToggleMildUp, color: "#2D6A4F" },
+            { on: showMildDown, label: "温和下", toggle: onToggleMildDown, color: "#B83B2E" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            onClick={item.toggle}
+            className={`rounded-full border px-2 py-0.5 font-semibold ${
+              item.on ? "border-current" : "border-[#E6E1D6] text-[#8A8377] line-through"
+            }`}
+            style={item.on ? { color: item.color, borderColor: item.color } : undefined}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {result.crosses.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {result.crosses.map((c) => (
+            <span
+              key={`${c.pair}-${c.direction}`}
+              className={`rounded-full border px-2 py-0.5 font-semibold ${
+                c.label.includes("逆势")
+                  ? "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]"
+                  : c.direction === "up"
+                    ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#15803D]"
+                    : "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+              }`}
+            >
+              {c.label}
+            </span>
+          ))}
+        </div>
+      )}
+      {result.turns.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {result.turns.map((t) => (
+            <span
+              key={t.period}
+              className="rounded-full border border-[#E6E1D6] bg-white px-2 py-0.5 text-[#6B665C]"
+            >
+              {t.label}
+            </span>
+          ))}
+        </div>
+      )}
+      <p className="mt-1 text-[#6B665C]">{result.notes[0]} {result.notes[1]}</p>
+    </div>
+  );
+}
+
 export type DualMaChartProps = {
   ticker: string;
   analysis: DualMaAnalysis;
@@ -632,6 +731,14 @@ export function DualMaChart({
   const prevReplayIdxRef = useRef<number>(-1);
 
   // TradingView-style Bar Replay state (for review & drill practice)
+  const [projectionMode, setProjectionMode] = useState(false);
+  const [showFlat, setShowFlat] = useState(true);
+  const [showMildUp, setShowMildUp] = useState(true);
+  const [showMildDown, setShowMildDown] = useState(true);
+  const projSeriesRef = useRef<Partial<Record<string, ISeriesApi<"Line", Time>>>>({});
+  const sniperLinesRef = useRef<Array<{ series: { removePriceLine: (line: unknown) => void }; line: unknown }>>([]);
+  // price lines expose remove()
+
   const [replayPhase, setReplayPhase] = useState<ReplayPhase>("idle");
   const [replayStartIdx, setReplayStartIdx] = useState<number>(0);
   const [replayEndIdx, setReplayEndIdx] = useState<number>(0);
@@ -1471,6 +1578,30 @@ export function DualMaChart({
     maSeriesRefs.current = [maLineByKey.ma120, maLineByKey.ma60, maLineByKey.ma20];
     emaSeriesRefs.current = [maLineByKey.ema120, maLineByKey.ema60, maLineByKey.ema20];
     maLineMapRef.current = maLineByKey;
+
+    const addProjLine = (color: string, title: string) =>
+      chart.addSeries(LineSeries, {
+        color,
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        visible: false,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: false,
+        title,
+      });
+    // Colors lightened ~30% toward white so dashed paths stay readable.
+    projSeriesRef.current = {
+      "flat-20": addProjLine("#DBDBDB", "MA20 横盘"),
+      "flat-60": addProjLine("#FFD3DB", "MA60 横盘"),
+      "flat-120": addProjLine("#C6E4EE", "MA120 横盘"),
+      "mildUp-20": addProjLine("#6C9784", "MA20 温和上"),
+      "mildUp-60": addProjLine("#8FBEA8", "MA60 温和上"),
+      "mildUp-120": addProjLine("#A9D4C4", "MA120 温和上"),
+      "mildDown-20": addProjLine("#CD766D", "MA20 温和下"),
+      "mildDown-60": addProjLine("#DDA39C", "MA60 温和下"),
+      "mildDown-120": addProjLine("#E8C4C0", "MA120 温和下"),
+    };
 
     highlightedMaKeyRef.current = null;
     let applyingHighlight = false;
@@ -2334,6 +2465,8 @@ export function DualMaChart({
       vrvpPrimitiveRef.current = null;
       drawingsPrimitiveRef.current = null;
       replayPrimitiveRef.current = null;
+      projSeriesRef.current = {};
+      sniperLinesRef.current = [];
       hasHoveredMaTipRef.current = false;
       setHoveredMaTip(null);
     };
@@ -2530,6 +2663,91 @@ export function DualMaChart({
     });
   }, [activeIdx, displayAnalysis.activeTwoB, displayAnalysis.bars, displayAnalysis.ema20, displayAnalysis.ma20, isPinned, rayVisibility, showTwoBHighlight, showZones, zones]);
 
+  // Projection mode: dashed future MA20 paths + sniper/stop price lines
+  useEffect(() => {
+    const series = projSeriesRef.current;
+    const bars = displayAnalysis.bars;
+    const clear = () => {
+      for (const s of Object.values(series)) s?.setData([]);
+      for (const s of Object.values(series)) s?.applyOptions({ visible: false });
+    };
+    if (!projectionMode || bars.length < 20) {
+      clear();
+      sniperLinesRef.current.forEach(({ series, line }) => series.removePriceLine(line));
+      sniperLinesRef.current = [];
+      markersApiRef.current?.setMarkers(seriesMarkers);
+      return;
+    }
+    const result = computeProjection(
+      bars,
+      displayAnalysis.ma20,
+      displayAnalysis.ma60,
+      displayAnalysis.ma120,
+      displayAnalysis.timeframe,
+    );
+    if (!result) {
+      clear();
+      return;
+    }
+    const last = bars[bars.length - 1];
+    const futureTime = (offset: number): Time => {
+      if (typeof last.time === "string") {
+        const d = new Date(`${last.time}T00:00:00Z`);
+        const days = displayAnalysis.timeframe === "1wk" ? offset * 7 : offset;
+        d.setUTCDate(d.getUTCDate() + days);
+        return d.toISOString().slice(0, 10);
+      }
+      const step = displayAnalysis.timeframe === "60m" ? 3600 : displayAnalysis.timeframe === "15m" ? 900 : 86400;
+      return ((last.time as number) + offset * step) as Time;
+    };
+    const flags: Record<ProjectionScenario, boolean> = {
+      flat: showFlat,
+      mildUp: showMildUp,
+      mildDown: showMildDown,
+    };
+    (["flat", "mildUp", "mildDown"] as const).forEach((key) => {
+      const path = result.paths[key];
+      const on = flags[key];
+      (
+        [
+          ["20", path.ma20],
+          ["60", path.ma60],
+          ["120", path.ma120],
+        ] as const
+      ).forEach(([period, values]) => {
+        const s = series[`${key}-${period}`];
+        if (!s) return;
+        const limit = period === "20" ? result.ma20Reliable : values.length;
+        const data = values.slice(0, limit + 1).map((value, i) => ({ time: i === 0 ? (last.time as Time) : futureTime(i), value }));
+        s.setData(data);
+        s.applyOptions({ visible: on });
+      });
+    });
+    const candle = candleSeriesRef.current;
+    sniperLinesRef.current.forEach(({ series, line }) => series.removePriceLine(line));
+    sniperLinesRef.current = [];
+    if (candle) {
+      for (const c of result.crosses) {
+        const fast = c.pair === "20/60" ? result.paths.flat.ma20 : result.paths.flat.ma60;
+        const price = fast[c.inDays];
+        if (price == null) continue;
+        sniperLinesRef.current.push({
+          series: candle,
+          line: candle.createPriceLine({
+            price,
+            color: c.direction === "up" ? "#15803D" : "#B91C1C",
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: `${c.pair} ${c.direction === "up" ? "上穿" : "下穿"} ${c.inDays}根`,
+          }),
+        });
+      }
+      markersApiRef.current?.setMarkers(seriesMarkers);
+    }
+  }, [projectionMode, showFlat, showMildUp, showMildDown, displayAnalysis, seriesMarkers]);
+
+
   const refBar = activeIdx >= 0 ? displayAnalysis.bars[activeIdx] : null;
   const refToc = activeIdx >= 0 ? displayAnalysis.toc[activeIdx] : null;
   const latestTocExplanation = useMemo(
@@ -2637,6 +2855,18 @@ export function DualMaChart({
               双击锁定 · 4图联动
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setProjectionMode((v) => !v)}
+            title="切换到推演模式：三条虚线情景、交叉点、拐头预警"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              projectionMode
+                ? "border-[#7E22CE] bg-[#7E22CE] text-white hover:opacity-90"
+                : "border-[#E6E1D6] bg-white text-[#141413] hover:border-[#7E22CE]/50 hover:text-[#7E22CE]"
+            }`}
+          >
+            {projectionMode ? "推演中" : "推演模式"}
+          </button>
           <button
             type="button"
             disabled={analysis.bars.length < 5}
@@ -2748,6 +2978,18 @@ export function DualMaChart({
         onOpenSummary={() => setSummaryModalOpen(true)}
         onRequestExit={handleRequestExitReplay}
       />
+
+      {projectionMode ? (
+        <ProjectionPanel
+          analysis={displayAnalysis}
+          showFlat={showFlat}
+          showMildUp={showMildUp}
+          showMildDown={showMildDown}
+          onToggleFlat={() => setShowFlat((v) => !v)}
+          onToggleMildUp={() => setShowMildUp((v) => !v)}
+          onToggleMildDown={() => setShowMildDown((v) => !v)}
+        />
+      ) : null}
 
       {/* Static Signal Alert Strip + Interactive Drawing Toolbar */}
       {(() => {

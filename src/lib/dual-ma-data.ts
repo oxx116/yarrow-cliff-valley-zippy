@@ -200,7 +200,7 @@ export const getDualMaMarketData = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .validator((input: unknown) => {
     const raw = input as { ticker?: unknown; force?: unknown };
-    const ticker = String(raw?.ticker ?? "NVDA")
+    const ticker = String(raw?.ticker ?? "SPCX")
       .trim()
       .toUpperCase();
     if (!/^[A-Z0-9.-]{1,16}$/.test(ticker)) {

@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { MiniMaSeries } from "@/lib/dual-ma-scanner";
 import { markFreshNavigation } from "@/lib/scroll-restoration";
 
-export function DualMaSubNav({ active }: { active: "chart" | "scanner" }) {
+export function DualMaSubNav({ active }: { active: "chart" | "scanner" | "crosses" }) {
   return (
     <div className="inline-flex items-center rounded-xl border border-[#E6E1D6] bg-white p-0.5 text-xs shadow-2xs">
       <Link
@@ -26,6 +26,17 @@ export function DualMaSubNav({ active }: { active: "chart" | "scanner" }) {
         }`}
       >
         机会扫描
+      </Link>
+      <Link
+        to="/dual-ma/crosses"
+        onClick={() => markFreshNavigation()}
+        className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+          active === "crosses"
+            ? "bg-[#141413] text-white"
+            : "text-[#6B665C] hover:text-[#141413]"
+        }`}
+      >
+        推演交叉点
       </Link>
     </div>
   );

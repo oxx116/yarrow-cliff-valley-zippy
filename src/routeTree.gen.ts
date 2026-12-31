@@ -18,6 +18,7 @@ import { Route as OpportunityRouteImport } from './routes/opportunity'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as WatchRouteImport } from './routes/watch'
 import { Route as ApiAiCommentaryRouteImport } from './routes/api/ai-commentary'
+import { Route as DualMaCrossesRouteImport } from './routes/dual-ma_.crosses'
 import { Route as DualMaScannerRouteImport } from './routes/dual-ma_.scanner'
 import { Route as ManageExitsRouteImport } from './routes/manage_.exits'
 import { Route as ManageNotesRouteImport } from './routes/manage_.notes'
@@ -73,6 +74,11 @@ const WatchRoute = WatchRouteImport.update({
 const ApiAiCommentaryRoute = ApiAiCommentaryRouteImport.update({
   id: '/api/ai-commentary',
   path: '/api/ai-commentary',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DualMaCrossesRoute = DualMaCrossesRouteImport.update({
+  id: '/dual-ma_/crosses',
+  path: '/dual-ma/crosses',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DualMaScannerRoute = DualMaScannerRouteImport.update({
@@ -141,6 +147,7 @@ export interface FileRoutesByFullPath {
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
   '/api/ai-commentary': typeof ApiAiCommentaryRoute
+  '/dual-ma/crosses': typeof DualMaCrossesRoute
   '/dual-ma/scanner': typeof DualMaScannerRoute
   '/manage/exits': typeof ManageExitsRoute
   '/manage/notes': typeof ManageNotesRoute
@@ -163,6 +170,7 @@ export interface FileRoutesByTo {
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
   '/api/ai-commentary': typeof ApiAiCommentaryRoute
+  '/dual-ma/crosses': typeof DualMaCrossesRoute
   '/dual-ma/scanner': typeof DualMaScannerRoute
   '/manage/exits': typeof ManageExitsRoute
   '/manage/notes': typeof ManageNotesRoute
@@ -186,6 +194,7 @@ export interface FileRoutesById {
   '/users': typeof UsersRoute
   '/watch': typeof WatchRoute
   '/api/ai-commentary': typeof ApiAiCommentaryRoute
+  '/dual-ma_/crosses': typeof DualMaCrossesRoute
   '/dual-ma_/scanner': typeof DualMaScannerRoute
   '/manage_/exits': typeof ManageExitsRoute
   '/manage_/notes': typeof ManageNotesRoute
@@ -210,6 +219,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/watch'
     | '/api/ai-commentary'
+    | '/dual-ma/crosses'
     | '/dual-ma/scanner'
     | '/manage/exits'
     | '/manage/notes'
@@ -232,6 +242,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/watch'
     | '/api/ai-commentary'
+    | '/dual-ma/crosses'
     | '/dual-ma/scanner'
     | '/manage/exits'
     | '/manage/notes'
@@ -254,6 +265,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/watch'
     | '/api/ai-commentary'
+    | '/dual-ma_/crosses'
     | '/dual-ma_/scanner'
     | '/manage_/exits'
     | '/manage_/notes'
@@ -277,6 +289,7 @@ export interface RootRouteChildren {
   UsersRoute: typeof UsersRoute
   WatchRoute: typeof WatchRoute
   ApiAiCommentaryRoute: typeof ApiAiCommentaryRoute
+  DualMaCrossesRoute: typeof DualMaCrossesRoute
   DualMaScannerRoute: typeof DualMaScannerRoute
   ManageExitsRoute: typeof ManageExitsRoute
   ManageNotesRoute: typeof ManageNotesRoute
@@ -353,6 +366,13 @@ declare module '@tanstack/react-router' {
       path: '/api/ai-commentary'
       fullPath: '/api/ai-commentary'
       preLoaderRoute: typeof ApiAiCommentaryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dual-ma_/crosses': {
+      id: '/dual-ma_/crosses'
+      path: '/dual-ma/crosses'
+      fullPath: '/dual-ma/crosses'
+      preLoaderRoute: typeof DualMaCrossesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dual-ma_/scanner': {
@@ -445,6 +465,7 @@ const rootRouteChildren: RootRouteChildren = {
   UsersRoute: UsersRoute,
   WatchRoute: WatchRoute,
   ApiAiCommentaryRoute: ApiAiCommentaryRoute,
+  DualMaCrossesRoute: DualMaCrossesRoute,
   DualMaScannerRoute: DualMaScannerRoute,
   ManageExitsRoute: ManageExitsRoute,
   ManageNotesRoute: ManageNotesRoute,

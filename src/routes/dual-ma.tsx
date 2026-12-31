@@ -53,13 +53,13 @@ const SHORT_FRAME_LABELS: Record<DualMaTimeframe, string> = {
   "1d": "D",
   "1wk": "W",
 };
-const QUICK_TICKERS = ["NVDA", "TSLA", "AAPL", "MSFT", "META", "AMZN", "AMD", "TSM", "QQQ", "SPY"] as const;
+const QUICK_TICKERS = ["SPCX", "ANT", "NVDA", "TSLA", "AAPL", "MSFT", "META", "AMZN", "AMD", "TSM", "QQQ", "SPY"] as const;
 
 type ViewMode = "grid" | "single" | "custom";
 
 function sanitizeTicker(raw: string): string {
   const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9.-]/g, "");
-  return cleaned || "NVDA";
+  return cleaned || "SPCX";
 }
 
 function fmtMoney(v: number | null | undefined): string {
@@ -71,7 +71,7 @@ function DualMaPage() {
   const routeSearch = Route.useSearch();
   const initialTicker = useMemo(() => {
     const fromUrl = routeSearch.ticker || routeSearch.q || readSearchParam("ticker") || readSearchParam("q");
-    return sanitizeTicker(fromUrl || "NVDA");
+    return sanitizeTicker(fromUrl || "SPCX");
   }, [routeSearch.q, routeSearch.ticker]);
 
   const [ticker, setTicker] = useState<string>(initialTicker);

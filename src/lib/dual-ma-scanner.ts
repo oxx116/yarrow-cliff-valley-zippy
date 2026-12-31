@@ -383,3 +383,150 @@ export const scanDualMaDatabase = createServerFn({ method: "GET" })
     scannerCache[timeframe] = { payload, expiresAt: now + SCANNER_MEMORY_TTL_MS };
     return payload;
   });
+
+export type ProjectedCrossItem = {
+  ticker: string;
+  name: string;
+  timeframe: ScannerTimeframe;
+  close: number;
+  direction: "up" | "down";
+  /** Positive = bars until projected cross. 0 or negative = already crossed that many bars ago. */
+  inDays: number;
+  /** Date the cross happened, set only after it actually crosses. */
+  crossedOn: string | null;
+  ma20Now: number;
+  ma60Now: number;
+};
+
+export type ProjectedCrossPayload = {
+  timeframe: ScannerTimeframe;
+  scannedCount: number;
+  fetchedAt: string;
+  items: ProjectedCrossItem[];
+};
+
+function smaAt(values: number[], end: number, period: number): number | null {
+  if (end < period - 1) return null;
+  let sum = 0;
+  for (let i = end - period + 1; i <= end; i += 1) sum += values[i];
+  return sum / period;
+}
+
+function recentActualCross(
+  closes: number[],
+  dates: string[],
+  keep: number,
+): { direction: "up" | "down"; inDays: number; crossedOn: string; ma20Now: number; ma60Now: number } | null {
+  const last = closes.length - 1;
+  const ma20Now = smaAt(closes, last, 20);
+  const ma60Now = smaAt(closes, last, 60);
+  if (ma20Now == null || ma60Now == null) return null;
+  for (let back = 1; back <= keep; back += 1) {
+    const i = last - back;
+    if (i < 60) continue;
+    const prev20 = smaAt(closes, i - 1, 20);
+    const prev60 = smaAt(closes, i - 1, 60);
+    const cur20 = smaAt(closes, i, 20);
+    const cur60 = smaAt(closes, i, 60);
+    const before = smaAt(closes, i - 5, 20);
+    if (prev20 == null || prev60 == null || cur20 == null || cur60 == null || before == null) continue;
+    const slopeUp = before < prev20;
+    if (!slopeUp && prev20 < prev60 && cur20 >= cur60) {
+      return { direction: "up", inDays: -back, crossedOn: dates[i], ma20Now, ma60Now };
+    }
+    if (slopeUp && prev20 > prev60 && cur20 <= cur60) {
+      return { direction: "down", inDays: -back, crossedOn: dates[i], ma20Now, ma60Now };
+    }
+  }
+  return null;
+}
+
+function projectedMa20Cross(
+  closes: number[],
+  horizon: number,
+): { direction: "up" | "down"; inDays: number; ma20Now: number; ma60Now: number } | null {
+  const i = closes.length - 1;
+  const ma20Now = smaAt(closes, i, 20);
+  const ma60Now = smaAt(closes, i, 60);
+  const ma20Prev = smaAt(closes, i - 5, 20);
+  if (ma20Now == null || ma60Now == null || ma20Prev == null) return null;
+  const slopeUp = ma20Now > ma20Prev;
+  const future = closes.concat(Array.from({ length: horizon }, () => closes[i]));
+  let prev20 = ma20Now;
+  let prev60 = ma60Now;
+  for (let k = 1; k <= horizon; k += 1) {
+    const m20 = smaAt(future, i + k, 20);
+    const m60 = smaAt(future, i + k, 60);
+    if (m20 == null || m60 == null) continue;
+    if (!slopeUp && prev20 < prev60 && m20 >= m60) {
+      return { direction: "up", inDays: k, ma20Now, ma60Now };
+    }
+    if (slopeUp && prev20 > prev60 && m20 <= m60) {
+      return { direction: "down", inDays: k, ma20Now, ma60Now };
+    }
+    prev20 = m20;
+    prev60 = m60;
+  }
+  return null;
+}
+
+export const scanProjectedCrosses = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: unknown) => {
+    const raw = (input ?? {}) as { timeframe?: unknown };
+    const timeframe: ScannerTimeframe = raw.timeframe === "1wk" ? "1wk" : "1d";
+    return { timeframe };
+  })
+  .handler(async ({ data, context }): Promise<ProjectedCrossPayload> => {
+    await requireActive(context.userId);
+    const timeframe = data.timeframe;
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    const rows = await sql<{ ticker: string; name: string }>`
+      select ticker, name from levels order by ticker
+    `;
+    const cachedRows =
+      timeframe === "1wk"
+        ? await sql<{ ticker: string; bars: YahooCandle[] | string }>`
+            select ticker, bars from candle_cache_weekly
+          `
+        : await sql<{ ticker: string; bars: YahooCandle[] | string }>`
+            select ticker, bars from candle_cache
+          `;
+    const cacheMap = new Map<string, { closes: number[]; dates: string[] }>();
+    for (const row of cachedRows) {
+      const parsed = typeof row.bars === "string" ? (JSON.parse(row.bars) as YahooCandle[]) : row.bars;
+      if (Array.isArray(parsed) && parsed.length >= 80) {
+        cacheMap.set(row.ticker.trim().toUpperCase(), {
+          closes: parsed.map((b) => b.c),
+          dates: parsed.map((b) => new Date(b.t).toLocaleDateString("en-CA", { timeZone: "America/New_York" })),
+        });
+      }
+    }
+    const horizon = timeframe === "1wk" ? 10 : 20;
+    const keep = timeframe === "1wk" ? 3 : 5;
+    const items: ProjectedCrossItem[] = [];
+    for (const row of rows) {
+      const ticker = row.ticker.trim().toUpperCase();
+      const cached = cacheMap.get(ticker);
+      if (!cached) continue;
+      const { closes, dates } = cached;
+      const recent = recentActualCross(closes, dates, keep);
+      if (recent) {
+        items.push({ ticker, name: row.name, timeframe, close: closes[closes.length - 1], ...recent });
+        continue;
+      }
+      const hit = projectedMa20Cross(closes, horizon);
+      if (!hit) continue;
+      items.push({ ticker, name: row.name, timeframe, close: closes[closes.length - 1], crossedOn: null, ...hit });
+    }
+    items.sort((a, b) => {
+      const aDone = a.crossedOn != null;
+      const bDone = b.crossedOn != null;
+      if (aDone !== bDone) return aDone ? -1 : 1;
+      const aDist = Math.abs(a.inDays);
+      const bDist = Math.abs(b.inDays);
+      return aDist - bDist || a.ticker.localeCompare(b.ticker);
+    });
+    return { timeframe, scannedCount: cacheMap.size, fetchedAt: new Date().toISOString(), items };
+  });

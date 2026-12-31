@@ -4,6 +4,7 @@ import { signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { clearSignedOutLocal } from "@/lib/auth/signed-out";
 import { loadBrief } from "@/lib/access";
+import { exportTestClone } from "@/lib/notes";
 import { markFreshNavigation } from "@/lib/scroll-restoration";
 import { ProviderMark } from "@/components/provider-mark";
 import { TickerLogo } from "@/components/ticker-logo";
@@ -115,7 +116,7 @@ export function SiteHeader() {
                 </Link>
               </>
             ) : null}
-            <AuthSlot />
+            <AuthSlot admin={admin} />
           </div>
           <button
             type="button"
@@ -243,7 +244,7 @@ export function SiteHeader() {
               </>
             ) : null}
             <div className="border-t border-black/5 pt-2">
-              <AuthSlot stacked />
+              <AuthSlot stacked admin={admin} />
             </div>
           </nav>
       </div>
@@ -303,11 +304,15 @@ function savedVia(userId: string): Array<"google" | "x"> {
   }
 }
 
-function AuthSlot({ stacked = false }: { stacked?: boolean }) {
+function AuthSlot({ stacked = false, admin = false }: { stacked?: boolean; admin?: boolean }) {
   const { user, isPending } = useCurrentUserState();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
   const [via, setVia] = useState<Array<"google" | "x">>([]);
+  const [open, setOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -329,32 +334,92 @@ function AuthSlot({ stacked = false }: { stacked?: boolean }) {
     };
   }, [user?.id]);
 
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+
   if (user) clearSignedOutLocal();
   if (isPending || !user) return null;
   const label = user.displayName && user.displayName !== user.primaryEmail ? user.displayName : user.primaryEmail;
+
+  const signOutNow = () => {
+    setSignOutFailed(false);
+    setSigningOut(true);
+    void signOut("/login").catch(() => {
+      setSigningOut(false);
+      setSignOutFailed(true);
+    });
+  };
+
+  const downloadClone = () => {
+    setExportError("");
+    setExporting(true);
+    void exportTestClone()
+      .then((payload) => {
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "metrictrader-test-clone.json";
+        link.click();
+        URL.revokeObjectURL(url);
+        setOpen(false);
+      })
+      .catch((error: unknown) => {
+        setExportError(error instanceof Error ? error.message : "导出失败");
+      })
+      .finally(() => setExporting(false));
+  };
+
   return (
-    <div className={stacked ? "flex flex-col gap-1 px-1" : "flex items-center gap-3"}>
+    <div ref={box} className={stacked ? "flex flex-col gap-1 px-1" : "relative flex items-center gap-3"}>
       <span className={`flex items-center gap-1.5 text-sm text-muted ${stacked ? "px-2 py-2" : "max-w-[16rem]"}`}>
         <span className={stacked ? "break-all" : "truncate"}>{label}</span>
         {via.map((item) => (
           <ProviderMark key={item} via={item} />
         ))}
       </span>
-      <button
-        type="button"
-        disabled={signingOut}
-        onClick={() => {
-          setSignOutFailed(false);
-          setSigningOut(true);
-          void signOut("/login").catch(() => {
-            setSigningOut(false);
-            setSignOutFailed(true);
-          });
-        }}
-        className={stacked ? "rounded-2xl px-3 py-3 text-left text-base text-ink disabled:opacity-60" : "text-sm text-muted disabled:opacity-60"}
-      >
-        {signingOut ? "正在退出" : signOutFailed ? "再试一次" : "退出"}
-      </button>
+      {admin ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label="账号菜单"
+            onClick={() => setOpen((value) => !value)}
+            className={stacked ? "flex items-center justify-between rounded-2xl px-3 py-3 text-left text-base text-ink" : "grid size-8 place-items-center rounded-full text-muted hover:bg-black/[0.04]"}
+          >
+            <span className={stacked ? "" : "sr-only"}>账号</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true" className={`size-4 ${open ? "rotate-180" : ""}`}>
+              <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          {open ? (
+            <div className={stacked ? "overflow-hidden rounded-2xl border border-black/5 bg-white" : "absolute top-full right-0 z-50 mt-2 w-36 overflow-hidden rounded-2xl border border-black/5 bg-white shadow-lg"}>
+              <button type="button" disabled={signingOut} onClick={signOutNow} className="block w-full px-3 py-2.5 text-left text-sm text-ink disabled:opacity-60">
+                {signingOut ? "正在退出" : signOutFailed ? "再试一次" : "退出"}
+              </button>
+              <button type="button" disabled={exporting} onClick={downloadClone} className="block w-full border-t border-black/5 px-3 py-2.5 text-left text-sm text-ink disabled:opacity-60">
+                {exporting ? "正在导出" : "导出数据"}
+              </button>
+              {exportError ? <p className="border-t border-black/5 px-3 py-2 text-xs text-bad">{exportError}</p> : null}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <button
+          type="button"
+          disabled={signingOut}
+          onClick={signOutNow}
+          className={stacked ? "rounded-2xl px-3 py-3 text-left text-base text-ink disabled:opacity-60" : "text-sm text-muted disabled:opacity-60"}
+        >
+          {signingOut ? "正在退出" : signOutFailed ? "再试一次" : "退出"}
+        </button>
+      )}
     </div>
   );
 }

@@ -307,3 +307,49 @@ export const deletePost = createServerFn({ method: "POST" })
     await sql`delete from posts where id = ${data.id}`;
     return { id: data.id };
   });
+
+export const exportTestClone = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await requireAdmin(context.userId);
+    await ensureNotesTable(sql);
+    await ensurePostsTable(sql);
+    const levels = await sql`
+      select id, ticker, name, brief, comment,
+             to_char(comment_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "commentAt",
+             to_char(support_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "supportAt",
+             to_char(resistance_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "resistanceAt",
+             value_2026 as "value2026", value_2027 as "value2027",
+             last_open as "lastOpen", last_close as "lastClose",
+             to_char(open_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "openAt",
+             to_char(close_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "closeAt"
+      from levels
+      order by ticker
+    `;
+    const notes = await sql`
+      select id, title, body,
+             to_char(published_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "publishedAt",
+             to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "updatedAt"
+      from notes
+      order by published_at desc, id desc
+    `;
+    const posts = await sql`
+      select id, body,
+             to_char(published_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "publishedAt",
+             quote_id as "quoteId", quote_kind as "quoteKind"
+      from posts
+      order by published_at desc, id desc
+    `;
+    return {
+      _readme: {
+        purpose: "MetricTrader 测试克隆。只含点位、快评、笔记、动态。不含用户、密码、会话。",
+        levels:
+          "写入表 levels，一行一只股票。brief 是「更新位置」里的支撑/压力长文本，用 src/lib/brief.ts 的 parseBrief 切开。comment 是快评，commentAt 是快评最后修改时间（只改点位时不要改它）。supportAt、resistanceAt 分别是支撑、压力的最后修改时间。value2026、value2027 是价值交易区间原文。lastOpen、lastClose 是开盘价和收盘价。",
+        notes: "写入表 notes。Lei Notes 的笔记。title 是标题，body 是 Markdown 正文。",
+        posts: "写入表 posts。Lei Notes 的动态。body 是正文。quoteKind 为 post 或 note，quoteId 指向 posts.id 或 notes.id。",
+      },
+      levels,
+      notes,
+      posts,
+    };
+  });

@@ -471,6 +471,295 @@ export function computeDeductionAt(
   };
 }
 
+export type ProjectionScenario = "flat" | "mildUp" | "mildDown";
+
+export type SniperStop = {
+  period: 20 | 60 | 120;
+  /** Decisive long level: hold above this and the MA continuously turns up. Null if no window. */
+  longSniper: number | null;
+  /** Bar index of the long sniper close. */
+  longIdx: number | null;
+  /** Bar time of the long sniper close. */
+  longTime: number | string | null;
+  /** Decisive short level: hold below this and the MA continuously turns down. Null if no window. */
+  shortSniper: number | null;
+  /** Bar index of the short sniper close. */
+  shortIdx: number | null;
+  /** Bar time of the short sniper close. */
+  shortTime: number | string | null;
+  /** Failure stop for a long attempt (current MA). Null if no MA. */
+  longStop: number | null;
+  /** Failure stop for a short attempt (current MA). Null if no MA. */
+  shortStop: number | null;
+};
+
+export type ProjectionPath = {
+  scenario: ProjectionScenario;
+  /** Projected MA20 values for the next N bars (including current as index 0). */
+  ma20: number[];
+  ma60: number[];
+  ma120: number[];
+};
+
+export type ProjectedCross = {
+  pair: "20/60" | "60/120";
+  direction: "up" | "down";
+  /** Bars from now until the projected cross, under a flat close. */
+  inDays: number;
+  label: string;
+};
+
+export type TurnWarning = {
+  period: 20 | 60 | 120;
+  /** Bars until the concentrated deduction window. */
+  inDays: number;
+  direction: "up" | "down";
+  /** How far the dropping closes sit from the current close. */
+  gap: number;
+  label: string;
+};
+
+export type ProjectionResult = {
+  horizon: number;
+  /** MA20 path is only reliable for this many bars; longer values are drawn faded. */
+  ma20Reliable: number;
+  snipers: SniperStop[];
+  paths: Record<ProjectionScenario, ProjectionPath>;
+  /** Crosses that happen even if price stays flat. */
+  crosses: ProjectedCross[];
+  /** Windows where deduction prices cluster and the slope is likely to turn. */
+  turns: TurnWarning[];
+  /** Annualized volatility tier from recent daily returns. */
+  volTier: "高" | "中" | "低";
+  volLabel: string;
+  /** Most probable direction based on current close vs snipers and MA alignment. */
+  probable: "up" | "down" | "mixed";
+  probableLabel: string;
+  notes: string[];
+};
+
+/**
+ * Project future MA20/60/120 under three close paths, and mark sniper / stop levels.
+ * Sniper = highest close in the upcoming deduction window (price above it turns the MA up hard).
+ * Stop = current MA of that period (or a tight buffer below sniper if MA is missing).
+ */
+export function computeProjection(
+  bars: DualMaBar[],
+  ma20: Array<number | null>,
+  ma60: Array<number | null>,
+  ma120: Array<number | null>,
+  timeframe: DualMaTimeframe,
+  refIdxInput?: number,
+): ProjectionResult | null {
+  if (bars.length < 20) return null;
+  const refIdx = Math.max(0, Math.min(bars.length - 1, refIdxInput ?? bars.length - 1));
+  const horizon = timeframe === "1wk" ? 20 : 30;
+  const close = bars[refIdx].c;
+
+  const windowExtremes = (
+    startOff: number,
+    endOff: number,
+  ): { high: number; highIdx: number; low: number; lowIdx: number } | null => {
+    const wStart = refIdx - startOff;
+    const wEnd = refIdx - endOff;
+    if (wStart < 0 || wEnd < wStart) return null;
+    let high = -Infinity;
+    let low = Infinity;
+    let highIdx = wStart;
+    let lowIdx = wStart;
+    for (let k = wStart; k <= wEnd; k += 1) {
+      if (bars[k].c > high) { high = bars[k].c; highIdx = k; }
+      if (bars[k].c < low) { low = bars[k].c; lowIdx = k; }
+    }
+    if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
+    return { high, highIdx, low, lowIdx };
+  };
+
+  const makeSniper = (
+    period: 20 | 60 | 120,
+    startOff: number,
+    endOff: number,
+    ma: Array<number | null>,
+  ): SniperStop => {
+    const win = windowExtremes(startOff, endOff);
+    const curMa = ma[refIdx];
+    if (!win) {
+      return { period, longSniper: null, longIdx: null, longTime: null, shortSniper: null, shortIdx: null, shortTime: null, longStop: null, shortStop: null };
+    }
+    const spread = win.high > 0 ? (win.high - win.low) / win.high : 0;
+    const decisive = spread >= 0.005;
+    return {
+      period,
+      longSniper: decisive ? win.high : null,
+      longIdx: decisive ? win.highIdx : null,
+      longTime: decisive ? bars[win.highIdx].time : null,
+      shortSniper: decisive ? win.low : null,
+      shortIdx: decisive ? win.lowIdx : null,
+      shortTime: decisive ? bars[win.lowIdx].time : null,
+      longStop: curMa,
+      shortStop: curMa,
+    };
+  };
+
+  const snipers: SniperStop[] = [
+    makeSniper(20, 19, 10, ma20),
+    makeSniper(60, 59, 30, ma60),
+    makeSniper(120, 119, 60, ma120),
+  ];
+
+  const project = (scenario: ProjectionScenario): ProjectionPath => {
+    const step = scenario === "mildUp" ? 0.004 : scenario === "mildDown" ? -0.004 : 0;
+    const futureCloses: number[] = [];
+    for (let i = 1; i <= horizon; i += 1) {
+      futureCloses.push(close * (1 + step * i));
+    }
+    const full = bars.slice(0, refIdx + 1).map((b) => b.c).concat(futureCloses);
+    const sma = (period: number): number[] => {
+      const out: number[] = [];
+      for (let i = 0; i <= horizon; i += 1) {
+        const idx = refIdx + i;
+        if (idx < period - 1) {
+          out.push(full[idx] ?? close);
+          continue;
+        }
+        let sum = 0;
+        for (let k = idx - period + 1; k <= idx; k += 1) sum += full[k] ?? close;
+        out.push(sum / period);
+      }
+      return out;
+    };
+    return { scenario, ma20: sma(20), ma60: sma(60), ma120: sma(120) };
+  };
+
+  const paths: Record<ProjectionScenario, ProjectionPath> = {
+    flat: project("flat"),
+    mildUp: project("mildUp"),
+    mildDown: project("mildDown"),
+  };
+
+  const maAlignedUp =
+    ma20[refIdx] != null && ma60[refIdx] != null && ma20[refIdx]! >= ma60[refIdx]! &&
+    (ma120[refIdx] == null || ma60[refIdx]! >= ma120[refIdx]!);
+  const maAlignedDown =
+    ma20[refIdx] != null && ma60[refIdx] != null && ma20[refIdx]! <= ma60[refIdx]! &&
+    (ma120[refIdx] == null || ma60[refIdx]! <= ma120[refIdx]!);
+  const shortUp = ma20[refIdx] != null && ma60[refIdx] != null && ma20[refIdx]! > ma60[refIdx]!;
+
+  let probable: "up" | "down" | "mixed" = "mixed";
+  let probableLabel = "方向未对齐，等待推演确认";
+  if (maAlignedUp && shortUp) {
+    probable = "up";
+    probableLabel = "大概率向上：多头排列，短中期均线同向";
+  } else if (maAlignedDown && !shortUp) {
+    probable = "down";
+    probableLabel = "大概率向下：空头排列，短中期均线同向";
+  } else if (shortUp) {
+    probable = "up";
+    probableLabel = "偏向上：MA20 在 MA60 上方，长均线尚未对齐";
+  } else {
+    probableLabel = "偏向整理：均线纠缠，方向未明";
+  }
+
+  const flat = paths.flat;
+  const crosses: ProjectedCross[] = [];
+  const scanCross = (
+    fast: number[],
+    slow: number[],
+    pair: ProjectedCross["pair"],
+    limit: number,
+  ) => {
+    const n = Math.min(limit, fast.length - 1, slow.length - 1);
+    for (let i = 1; i <= n; i += 1) {
+      const prevFast = fast[i - 1];
+      const prevSlow = slow[i - 1];
+      const curFast = fast[i];
+      const curSlow = slow[i];
+      if (prevFast < prevSlow && curFast >= curSlow) {
+        crosses.push({
+          pair,
+          direction: "up",
+          inDays: i,
+          label: `${pair} 推演 ${i} 根后向上交叉，价格不动也会发生`,
+        });
+        return;
+      }
+      if (prevFast > prevSlow && curFast <= curSlow) {
+        crosses.push({
+          pair,
+          direction: "down",
+          inDays: i,
+          label: `${pair} 推演 ${i} 根后向下交叉，价格不动也会发生`,
+        });
+        return;
+      }
+    }
+  };
+  scanCross(flat.ma20, flat.ma60, "20/60", timeframe === "1wk" ? 8 : 15);
+  scanCross(flat.ma60, flat.ma120, "60/120", timeframe === "1wk" ? 10 : 20);
+
+  const turns: TurnWarning[] = [];
+  const scanTurn = (period: 20 | 60 | 120, ahead: number) => {
+    const dropping: number[] = [];
+    for (let k = 1; k <= ahead; k += 1) {
+      const idx = refIdx - (period - k);
+      if (idx < 0 || idx > refIdx) continue;
+      dropping.push(bars[idx].c);
+    }
+    if (dropping.length < 3) return;
+    const avg = dropping.reduce((sum, v) => sum + v, 0) / dropping.length;
+    const gap = (close - avg) / close;
+    if (Math.abs(gap) < 0.02) return;
+    const direction: TurnWarning["direction"] = gap > 0 ? "up" : "down";
+    turns.push({
+      period,
+      inDays: 1,
+      direction,
+      gap,
+      label: `MA${period} 未来 ${ahead} 根抵扣价集中在现价 ${gap > 0 ? "下方" : "上方"} ${Math.abs(gap * 100).toFixed(1)}%，斜率大概率拐头${direction === "up" ? "向上" : "向下"}`,
+    });
+  };
+  scanTurn(20, timeframe === "1wk" ? 4 : 5);
+  scanTurn(60, timeframe === "1wk" ? 6 : 10);
+  scanTurn(120, timeframe === "1wk" ? 8 : 15);
+
+  const alignedUp =
+    ma20[refIdx] != null && ma60[refIdx] != null && ma120[refIdx] != null &&
+    ma20[refIdx]! > ma60[refIdx]! && ma60[refIdx]! > ma120[refIdx]!;
+  const alignedDown =
+    ma20[refIdx] != null && ma60[refIdx] != null && ma120[refIdx] != null &&
+    ma20[refIdx]! < ma60[refIdx]! && ma60[refIdx]! < ma120[refIdx]!;
+  const tag = (dir: "up" | "down"): string => {
+    if (dir === "up" && alignedUp) return "确认";
+    if (dir === "down" && alignedDown) return "确认";
+    if (dir === "up" && alignedDown) return "逆势";
+    if (dir === "down" && alignedUp) return "逆势";
+    return "中性";
+  };
+  for (const c of crosses) c.label = `${c.label} · ${tag(c.direction)}`;
+  for (const t of turns) t.label = `${t.label} · ${tag(t.direction)}`;
+
+  const rets: number[] = [];
+  const from = Math.max(1, refIdx - 251);
+  for (let i = from; i <= refIdx; i += 1) {
+    const prev = bars[i - 1].c;
+    if (prev > 0) rets.push(bars[i].c / prev - 1);
+  }
+  const variance = rets.length
+    ? rets.reduce((sum, r) => sum + r * r, 0) / rets.length
+    : 0;
+  const annVol = Math.sqrt(variance) * Math.sqrt(252);
+  const volTier: ProjectionResult["volTier"] = annVol >= 0.45 ? "高" : annVol >= 0.25 ? "中" : "低";
+  const volLabel = `${volTier}波动 ${(annVol * 100).toFixed(0)}%`;
+
+  const notes = [
+    "拐头预警 = 抵扣价集中的时间窗口，斜率会突然变。",
+    "交叉点只标价格不动也会发生的。MA20 只看前 10 根，再远不准。",
+    `推演长度：${timeframe === "1wk" ? "周线 20 根" : "日线 30 根"}，MA20 可靠区间 10 根。`,
+  ];
+
+  return { horizon, ma20Reliable: 10, snipers, paths, crosses, turns, volTier, volLabel, probable, probableLabel, notes };
+}
+
 /**
  * Rule 4: Normalized visual chart angle (degrees) over a short slope window (default 4 bars).
  * Normalized against ATR(14) * 0.25 (or 0.4% of price) so 15 degrees corresponds cleanly to
