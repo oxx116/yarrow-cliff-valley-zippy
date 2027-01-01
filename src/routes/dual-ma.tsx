@@ -124,22 +124,25 @@ function DualMaPage() {
     };
   }, [periodMenuOpen]);
 
-  // Global indicator toggles
+  // Global indicator toggles (持续拐头线、支撑压力线、2B区间默认关闭，保持盘面清爽)
   const [tocEnabled, setTocEnabled] = useState<boolean>(true);
   const [showEma, setShowEma] = useState<boolean>(true);
   const [showMa, setShowMa] = useState<boolean>(true);
-  const [showTwoBHighlight, setShowTwoBHighlight] = useState<boolean>(true);
-  const [showZones, setShowZones] = useState<boolean>(true);
+  const [showTwoBHighlight, setShowTwoBHighlight] = useState<boolean>(false);
+  const [showZones, setShowZones] = useState<boolean>(false);
   const [showVolume, setShowVolume] = useState<boolean>(true);
   const [showVrvp, setShowVrvp] = useState<boolean>(true);
   const [vrvpPlacement, setVrvpPlacement] = useState<VrvpPlacement>("Left");
   const [vrvpShowVaLines, setVrvpShowVaLines] = useState<boolean>(false);
   const [rayVisibility, setRayVisibility] = useState<DeductionRayVisibility>({
-    r20: true,
-    r60: true,
-    r120: true,
+    r20: false,
+    r60: false,
+    r120: false,
   });
   const [showDiff120, setShowDiff120] = useState<boolean>(true);
+  const [showMacd, setShowMacd] = useState<boolean>(true);
+  const [subChartOrder, setSubChartOrder] = useState<"diff-first" | "macd-first">("diff-first");
+  const loadSeqRef = useRef<number>(0);
 
   // Cross-chart synchronized hover & double-click pin timestamps (4-chart deduction linkage)
   const [syncedHoverMs, setSyncedHoverMs] = useState<number | null>(null);
@@ -158,15 +161,20 @@ function DualMaPage() {
   }, [syncedPinnedMs]);
 
   const loadData = useCallback(async (targetTicker: string, force = false) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
     try {
       const data = await getDualMaMarketData({ data: { ticker: targetTicker, force } });
+      if (seq !== loadSeqRef.current) return;
       setPayload(data);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "行情数据加载失败，请稍后重试");
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -269,23 +277,19 @@ function DualMaPage() {
     !tocEnabled ||
     !showEma ||
     !showMa ||
-    !rayVisibility.r20 ||
-    !rayVisibility.r60 ||
-    !rayVisibility.r120 ||
-    !showZones ||
-    !showTwoBHighlight ||
+    !showVrvp ||
     !showVolume ||
-    !showDiff120;
+    !showDiff120 ||
+    !showMacd;
 
   const resetAllIndicators = useCallback(() => {
     setTocEnabled(true);
     setShowEma(true);
     setShowMa(true);
-    setRayVisibility({ r20: true, r60: true, r120: true });
-    setShowZones(true);
-    setShowTwoBHighlight(true);
+    setShowVrvp(true);
     setShowVolume(true);
     setShowDiff120(true);
+    setShowMacd(true);
   }, []);
 
   const latestPrice =
@@ -729,6 +733,7 @@ function DualMaPage() {
                 ))
               : analyses
                 ? visibleFrames.map((tf) => {
+                    const activeTicker = payload?.ticker ?? ticker;
                     const ltfBars =
                       tf === "1wk"
                         ? payload?.frames["1d"]
@@ -739,8 +744,8 @@ function DualMaPage() {
                             : undefined;
                     return (
                     <DualMaChart
-                      key={`${ticker}-${tf}`}
-                      ticker={ticker}
+                      key={`${activeTicker}-${tf}`}
+                      ticker={activeTicker}
                       analysis={analyses[tf]}
                       ltfBars={ltfBars}
                       tocEnabled={tocEnabled}
@@ -755,6 +760,8 @@ function DualMaPage() {
                       vrvpShowVaLines={vrvpShowVaLines}
                       rayVisibility={rayVisibility}
                       showDiff120={showDiff120}
+                      showMacd={showMacd}
+                      subChartOrder={subChartOrder}
                       isFocused={visibleFrames.length === 1}
                       onToggleFocus={() => handleFocusFrame(tf)}
                       onToggleToc={() => setTocEnabled((v) => !v)}
@@ -769,6 +776,10 @@ function DualMaPage() {
                       onToggleVrvpPlacement={() => setVrvpPlacement((p) => (p === "Left" ? "Right" : "Left"))}
                       onToggleVrvpVaLines={() => setVrvpShowVaLines((v) => !v)}
                       onToggleDiff120={() => setShowDiff120((v) => !v)}
+                      onToggleMacd={() => setShowMacd((v) => !v)}
+                      onSwapSubCharts={() =>
+                        setSubChartOrder((prev) => (prev === "diff-first" ? "macd-first" : "diff-first"))
+                      }
                       syncedHoverMs={syncedHoverMs}
                       syncedPinnedMs={syncedPinnedMs}
                       onSyncHoverMs={setSyncedHoverMs}

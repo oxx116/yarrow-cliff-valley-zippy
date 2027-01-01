@@ -9,16 +9,23 @@ export type DualMaMultiTimeframePayload = {
   regularMarketPrice: number | null;
   fetchedAt: string;
   brief: string;
+  historyVersion?: number;
   frames: Record<DualMaTimeframe, DualMaBar[]>;
 };
 
 const HEADERS = { "user-agent": "Mozilla/5.0" };
+const HISTORY_VERSION = 2;
 
-const FRAME_PARAMS: Record<DualMaTimeframe, { interval: string; range: string; includePrePost: boolean }> = {
+// 2019-07-01 UTC for 1d (~126 trading days warmup before 2020-01-02 so MA120/EMA120 are full from 2020-01)
+// 2017-08-28 UTC for 1wk (~122 weeks warmup before 2020-01 so weekly MA120/EMA120 are full from 2020-01)
+const FRAME_PARAMS: Record<
+  DualMaTimeframe,
+  { interval: string; range?: string; period1?: number; includePrePost: boolean }
+> = {
   "15m": { interval: "15m", range: "60d", includePrePost: true },
   "60m": { interval: "60m", range: "1y", includePrePost: true },
-  "1d": { interval: "1d", range: "3y", includePrePost: false },
-  "1wk": { interval: "1wk", range: "5y", includePrePost: false },
+  "1d": { interval: "1d", period1: 1561939200, includePrePost: false },
+  "1wk": { interval: "1wk", period1: 1503878400, includePrePost: false },
 };
 
 type CacheEntry = {
@@ -68,7 +75,11 @@ async function fetchYahooFrame(
   timeframe: DualMaTimeframe,
 ): Promise<{ bars: DualMaBar[]; name: string; price: number | null }> {
   const cfg = FRAME_PARAMS[timeframe];
-  const qs = `interval=${cfg.interval}&range=${cfg.range}${cfg.includePrePost ? "&includePrePost=true" : "&includePrePost=false"}`;
+  const windowQs =
+    cfg.period1 != null
+      ? `period1=${cfg.period1}&period2=${Math.floor(Date.now() / 1000)}`
+      : `range=${cfg.range ?? "1y"}`;
+  const qs = `interval=${cfg.interval}&${windowQs}${cfg.includePrePost ? "&includePrePost=true" : "&includePrePost=false"}`;
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?${qs}`;
   const response = await fetch(url, { headers: HEADERS });
   if (!response.ok) return { bars: [], name: "", price: null };
@@ -173,6 +184,7 @@ async function fetchAllFrames(ticker: string): Promise<DualMaMultiTimeframePaylo
     regularMarketPrice,
     fetchedAt: new Date().toISOString(),
     brief: "",
+    historyVersion: HISTORY_VERSION,
     frames: {
       "15m": f15.bars,
       "60m": f60.bars,
@@ -247,7 +259,7 @@ export const getDualMaMarketData = createServerFn({ method: "GET" })
             typeof row.payload === "string"
               ? (JSON.parse(row.payload) as DualMaMultiTimeframePayload)
               : row.payload;
-          if (parsed?.frames && parsed.frames["1d"]?.length > 0) {
+          if (parsed?.frames && parsed.frames["1d"]?.length > 0 && parsed.historyVersion === HISTORY_VERSION) {
             const brief = await briefPromise;
             const merged = { ...parsed, brief };
             MEMORY_CACHE.set(ticker, { payload: merged, expiresAt: now + MEMORY_TTL_MS });

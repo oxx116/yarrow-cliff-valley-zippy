@@ -10,15 +10,19 @@ import type {
 } from "lightweight-charts";
 import type { ReplayPhase, ReplayTradeSide } from "./replay-core";
 
+export type ReplayOverlayOpenLeg = {
+  side: ReplayTradeSide;
+  entryPrice: number;
+  returnPct: number | null;
+};
+
 export type ReplayOverlayState = {
   phase: ReplayPhase;
   hoverTime: Time | null;
   hoverLabel: string;
   startTime: Time | null;
   startLabel: string;
-  openEntryPrice: number | null;
-  openSide: ReplayTradeSide | null;
-  openReturnPct: number | null;
+  openLegs: ReplayOverlayOpenLeg[];
 };
 
 class ReplayOverlayRenderer implements IPrimitivePaneRenderer {
@@ -124,45 +128,21 @@ class ReplayOverlayRenderer implements IPrimitivePaneRenderer {
         }
       }
 
-      // 2. Active replay open position entry cost dashed horizontal line
-      if (state.phase === "playing" && state.openEntryPrice != null && state.openSide != null) {
-        const y = series.priceToCoordinate(state.openEntryPrice);
-        if (y != null && y >= 4 && y <= height - 4) {
-          const isLong = state.openSide === "long";
-          const color = isLong ? "#15803D" : "#DC2626";
+      // 2. Active replay open position entry cost dashed horizontal lines only
+      // (No floating right-side text pill so latest K-lines are never obstructed; exact cost & P&L stay in the top replay bar)
+      if (state.phase === "playing" && state.openLegs.length > 0) {
+        for (const leg of state.openLegs) {
+          const y = series.priceToCoordinate(leg.entryPrice);
+          if (y == null || y < 4 || y > height - 4) continue;
+          const isLong = leg.side === "long";
           ctx.beginPath();
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = isLong ? "rgba(21, 128, 61, 0.78)" : "rgba(220, 38, 38, 0.78)";
+          ctx.lineWidth = 1.25;
           ctx.setLineDash([5, 4]);
           ctx.moveTo(0, y);
           ctx.lineTo(width, y);
           ctx.stroke();
           ctx.setLineDash([]);
-
-          const pctStr =
-            state.openReturnPct != null
-              ? ` (${state.openReturnPct >= 0 ? "+" : ""}${state.openReturnPct.toFixed(2)}%)`
-              : "";
-          const text = `${isLong ? "做多成本" : "做空成本"} $${state.openEntryPrice.toFixed(2)}${pctStr}`;
-          ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-          const tw = ctx.measureText(text).width;
-          const padX = 7;
-          const boxW = tw + padX * 2;
-          const boxH = 19;
-          const bx = Math.max(8, width - boxW - 10);
-          const by = Math.max(4, Math.min(height - boxH - 4, y - boxH / 2));
-
-          ctx.fillStyle = isLong ? "rgba(236, 253, 245, 0.96)" : "rgba(254, 242, 242, 0.96)";
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 1;
-          roundRect(ctx, bx, by, boxW, boxH, 5);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = color;
-          ctx.textBaseline = "middle";
-          ctx.textAlign = "left";
-          ctx.fillText(text, bx + padX, by + boxH / 2 + 0.5);
         }
       }
 
@@ -242,9 +222,7 @@ export class ReplayOverlayPrimitive implements ISeriesPrimitive<Time> {
     hoverLabel: "",
     startTime: null,
     startLabel: "",
-    openEntryPrice: null,
-    openSide: null,
-    openReturnPct: null,
+    openLegs: [],
   };
   private readonly paneViewsList: ReplayOverlayPaneView[];
 

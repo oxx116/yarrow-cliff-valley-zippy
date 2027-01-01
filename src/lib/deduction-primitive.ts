@@ -711,7 +711,7 @@ export class DeductionPrimitive implements ISeriesPrimitive<Time> {
 
     let twoBLine: RenderedTwoBLine | null = null;
     let twoBZone: RenderedTwoBZone | null = null;
-    if (this.twoB && this.twoB.qualified) {
+    if (this.showTwoBHighlight && this.twoB && this.twoB.qualified) {
       const y = series.priceToCoordinate(this.twoB.lowA);
       const rawStartX = this.resolveX(this.twoB.timeA, this.twoB.idxA);
       if (y != null) {
@@ -721,23 +721,21 @@ export class DeductionPrimitive implements ISeriesPrimitive<Time> {
           lowA: this.twoB.lowA,
         };
       }
-      if (this.showTwoBHighlight) {
-        const endIdx = this.twoB.idxConfirm ?? this.twoB.idxRecover;
-        const endTime = this.twoB.timeConfirm ?? this.twoB.timeRecover;
-        const rawEndX = this.resolveX(endTime, endIdx);
-        if (rawStartX != null || rawEndX != null) {
-          const barSpacing = this.attachedParam.chart.timeScale().options().barSpacing || 6;
-          const pad = Math.max(4, barSpacing * 0.55);
-          const xLeft = (rawStartX ?? -1000) - pad;
-          const xRight = (rawEndX ?? 10000) + pad;
-          const startShort = this.twoB.labelA.replace(/^\d{4}-/, "").replace(/ ET$/, "");
-          const endShort = (this.twoB.labelConfirm ?? this.twoB.labelRecover).replace(/^\d{4}-/, "").replace(/ ET$/, "");
-          twoBZone = {
-            xLeft: Math.min(xLeft, xRight),
-            xRight: Math.max(xLeft, xRight),
-            label: `2B 区间 ${startShort} → ${endShort}`,
-          };
-        }
+      const endIdx = this.twoB.idxConfirm ?? this.twoB.idxRecover;
+      const endTime = this.twoB.timeConfirm ?? this.twoB.timeRecover;
+      const rawEndX = this.resolveX(endTime, endIdx);
+      if (rawStartX != null || rawEndX != null) {
+        const barSpacing = this.attachedParam.chart.timeScale().options().barSpacing || 6;
+        const pad = Math.max(4, barSpacing * 0.55);
+        const xLeft = (rawStartX ?? -1000) - pad;
+        const xRight = (rawEndX ?? 10000) + pad;
+        const startShort = this.twoB.labelA.replace(/^\d{4}-/, "").replace(/ ET$/, "");
+        const endShort = (this.twoB.labelConfirm ?? this.twoB.labelRecover).replace(/^\d{4}-/, "").replace(/ ET$/, "");
+        twoBZone = {
+          xLeft: Math.min(xLeft, xRight),
+          xRight: Math.max(xLeft, xRight),
+          label: `2B 区间 ${startShort} → ${endShort}`,
+        };
       }
     }
 

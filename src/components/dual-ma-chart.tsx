@@ -11,6 +11,7 @@ import {
   PriceScaleMode,
   TickMarkType,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LogicalRange,
@@ -34,18 +35,35 @@ import {
   clampReplayRange,
   closeReplayPosition,
   computeReplayStats,
-  pickRandomReplayRange,
+  EMPTY_OPEN_POSITIONS,
+  pickRandomWaveReplayRange,
   type ReplayClosedTrade,
+  type ReplayOpenPositions,
   type ReplayPhase,
-  type ReplayPosition,
   type ReplayTradeSide,
 } from "@/lib/replay-core";
-import { ReplayOverlayPrimitive } from "@/lib/replay-primitive";
+import { ReplayOverlayPrimitive, type ReplayOverlayOpenLeg } from "@/lib/replay-primitive";
 import {
   DualMaReplayBar,
   DualMaReplaySummaryModal,
   type ReplaySpeed,
 } from "@/components/dual-ma-replay-bar";
+import { DualMaReplayHistoryModal } from "@/components/dual-ma-replay-history-modal";
+import {
+  buildReplaySessionReview,
+  captureIndicatorSnapshot,
+  type ReplayActionEvent,
+  type StoredReplaySession,
+} from "@/lib/replay-review";
+import {
+  deleteReplaySession,
+  listReplaySessions,
+  loadLocalReplaySessions,
+  mergeReplaySessions,
+  saveLocalReplaySessions,
+  saveReplaySession,
+  upsertReplaySessionInList,
+} from "@/lib/replay-history";
 import {
   ChartDrawingsPrimitive,
   type ChartDrawing,
@@ -655,6 +673,8 @@ export type DualMaChartProps = {
   vrvpShowVaLines: boolean;
   rayVisibility: DeductionRayVisibility;
   showDiff120: boolean;
+  showMacd: boolean;
+  subChartOrder: "diff-first" | "macd-first";
   isFocused: boolean;
   onToggleFocus: () => void;
   onToggleToc: () => void;
@@ -669,6 +689,8 @@ export type DualMaChartProps = {
   onToggleVrvpPlacement: () => void;
   onToggleVrvpVaLines: () => void;
   onToggleDiff120: () => void;
+  onToggleMacd: () => void;
+  onSwapSubCharts: () => void;
   syncedHoverMs: number | null;
   syncedPinnedMs: number | null;
   onSyncHoverMs: (ms: number | null) => void;
@@ -691,6 +713,8 @@ export function DualMaChart({
   vrvpShowVaLines,
   rayVisibility,
   showDiff120,
+  showMacd,
+  subChartOrder,
   isFocused,
   onToggleFocus,
   onToggleToc,
@@ -705,6 +729,8 @@ export function DualMaChart({
   onToggleVrvpPlacement,
   onToggleVrvpVaLines,
   onToggleDiff120,
+  onToggleMacd,
+  onSwapSubCharts,
   syncedHoverMs,
   syncedPinnedMs,
   onSyncHoverMs,
@@ -713,11 +739,16 @@ export function DualMaChart({
   const sectionRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const diffContainerRef = useRef<HTMLDivElement | null>(null);
+  const macdContainerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const diffChartRef = useRef<IChartApi | null>(null);
+  const macdChartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick", Time> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram", Time> | null>(null);
   const diffSeriesRef = useRef<ISeriesApi<"Histogram", Time> | null>(null);
+  const macdHistSeriesRef = useRef<ISeriesApi<"Histogram", Time> | null>(null);
+  const macdLineSeriesRef = useRef<ISeriesApi<"Line", Time> | null>(null);
+  const macdSignalSeriesRef = useRef<ISeriesApi<"Line", Time> | null>(null);
   const emaSeriesRefs = useRef<Array<ISeriesApi<"Line", Time>>>([]);
   const maSeriesRefs = useRef<Array<ISeriesApi<"Line", Time>>>([]);
   const maLineMapRef = useRef<Record<MaLineKey, ISeriesApi<"Line", Time>> | null>(null);
@@ -727,6 +758,7 @@ export function DualMaChart({
   const drawingsPrimitiveRef = useRef<ChartDrawingsPrimitive | null>(null);
   const replayPrimitiveRef = useRef<ReplayOverlayPrimitive | null>(null);
   const savedRangeRef = useRef<LogicalRange | null>(null);
+  const lastBuiltAnalysisRef = useRef<DualMaAnalysis | null>(null);
   const prevReplayPhaseRef = useRef<ReplayPhase>("idle");
   const prevReplayIdxRef = useRef<number>(-1);
 
@@ -736,7 +768,7 @@ export function DualMaChart({
   const [showMildUp, setShowMildUp] = useState(true);
   const [showMildDown, setShowMildDown] = useState(true);
   const projSeriesRef = useRef<Partial<Record<string, ISeriesApi<"Line", Time>>>>({});
-  const sniperLinesRef = useRef<Array<{ series: { removePriceLine: (line: unknown) => void }; line: unknown }>>([]);
+  const sniperLinesRef = useRef<Array<{ series: ISeriesApi<"Candlestick", Time>; line: IPriceLine }>>([]);
   // price lines expose remove()
 
   const [replayPhase, setReplayPhase] = useState<ReplayPhase>("idle");
@@ -745,9 +777,19 @@ export function DualMaChart({
   const [replayIdx, setReplayIdx] = useState<number>(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState<boolean>(false);
   const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(1);
-  const [openPosition, setOpenPosition] = useState<ReplayPosition | null>(null);
+  const [openPositions, setOpenPositions] = useState<ReplayOpenPositions>(EMPTY_OPEN_POSITIONS);
   const [closedTrades, setClosedTrades] = useState<ReplayClosedTrade[]>([]);
+  const [replayActions, setReplayActions] = useState<ReplayActionEvent[]>([]);
+  const [replayMode, setReplayMode] = useState<"random" | "manual">("manual");
+  const [replaySessionId, setReplaySessionId] = useState<string>("");
+  const [replayCreatedAt, setReplayCreatedAt] = useState<string>("");
+  const [sessionSaved, setSessionSaved] = useState<boolean>(false);
   const [summaryModalOpen, setSummaryModalOpen] = useState<boolean>(false);
+  const [historyModalOpen, setHistoryModalOpen] = useState<boolean>(false);
+  const [historySessions, setHistorySessions] = useState<StoredReplaySession[]>(() =>
+    loadLocalReplaySessions(),
+  );
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
 
   const replayPhaseRef = useRef<ReplayPhase>(replayPhase);
   replayPhaseRef.current = replayPhase;
@@ -757,6 +799,30 @@ export function DualMaChart({
   replayEndIdxRef.current = replayEndIdx;
   const replayFullBarsRef = useRef<DualMaBar[]>(analysis.bars);
   replayFullBarsRef.current = analysis.bars;
+
+  // Hydrate 90-day replay training history from Postgres + local cache
+  useEffect(() => {
+    let alive = true;
+    const local = loadLocalReplaySessions();
+    if (local.length > 0) setHistorySessions(local);
+    setHistoryLoading(true);
+    listReplaySessions()
+      .then((remote) => {
+        if (!alive) return;
+        const merged = mergeReplaySessions(remote, loadLocalReplaySessions());
+        setHistorySessions(merged);
+        saveLocalReplaySessions(merged);
+      })
+      .catch(() => {
+        // Offline / unauthenticated fallback keeps local 90-day cache working smoothly
+      })
+      .finally(() => {
+        if (alive) setHistoryLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const [legendOpen, setLegendOpen] = useState<boolean>(false);
   const [vrvpProfile, setVrvpProfile] = useState<VrvpProfile | null>(null);
@@ -978,8 +1044,10 @@ export function DualMaChart({
     savedRangeRef.current = null;
     setReplayPhase("idle");
     setIsAutoPlaying(false);
-    setOpenPosition(null);
+    setOpenPositions(EMPTY_OPEN_POSITIONS);
     setClosedTrades([]);
+    setReplayActions([]);
+    setSessionSaved(false);
     setSummaryModalOpen(false);
     prevReplayPhaseRef.current = "idle";
     prevReplayIdxRef.current = -1;
@@ -999,6 +1067,9 @@ export function DualMaChart({
     return ltfBars.filter((b) => b.t <= cutoffMs);
   }, [displayAnalysis.bars, ltfBars, replayPhase]);
 
+  const displayLtfBarsRef = useRef(displayLtfBars);
+  displayLtfBarsRef.current = displayLtfBars;
+
   const replayStats = useMemo(
     () =>
       computeReplayStats(
@@ -1006,34 +1077,141 @@ export function DualMaChart({
         replayStartIdx,
         replayPhase === "playing" ? replayIdx : Math.max(0, analysis.bars.length - 1),
         closedTrades,
-        openPosition,
+        openPositions,
       ),
-    [analysis.bars, closedTrades, openPosition, replayIdx, replayPhase, replayStartIdx],
+    [analysis.bars, closedTrades, openPositions, replayIdx, replayPhase, replayStartIdx],
   );
+
+  const replayReview = useMemo(() => {
+    if (replayPhase !== "playing" || !summaryModalOpen) return null;
+    return buildReplaySessionReview(
+      analysis,
+      replayIdx,
+      closedTrades,
+      openPositions,
+      replayStats,
+    );
+  }, [analysis, closedTrades, openPositions, replayIdx, replayPhase, replayStats, summaryModalOpen]);
+
+  const persistCurrentReplaySession = useCallback(
+    (overrideIdx?: number) => {
+      if (replayPhaseRef.current !== "playing") return;
+      const hasActivity =
+        replayActions.length > 0 ||
+        closedTrades.length > 0 ||
+        openPositions.long != null ||
+        openPositions.short != null;
+      if (!hasActivity || analysis.bars.length === 0) return;
+
+      const curIdx = overrideIdx ?? replayIdx;
+      const sessionStats =
+        overrideIdx != null
+          ? computeReplayStats(analysis.bars, replayStartIdx, curIdx, closedTrades, openPositions)
+          : replayStats;
+      const review = buildReplaySessionReview(
+        analysis,
+        curIdx,
+        closedTrades,
+        openPositions,
+        sessionStats,
+      );
+      const nowIso = new Date().toISOString();
+      const id =
+        replaySessionId ||
+        `${ticker}-${analysis.timeframe}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const createdAt = replayCreatedAt || nowIso;
+
+      const sliceEnd = Math.min(analysis.bars.length, Math.max(curIdx, replayEndIdx) + 30);
+      const sliceStart = Math.max(0, Math.max(replayStartIdx - 140, sliceEnd - 900));
+
+      const session: StoredReplaySession = {
+        id,
+        createdAt,
+        updatedAt: nowIso,
+        ticker,
+        timeframe: analysis.timeframe,
+        mode: replayMode,
+        startLabel: analysis.bars[replayStartIdx]?.label ?? "",
+        endLabel: analysis.bars[replayEndIdx]?.label ?? "",
+        currentLabel: analysis.bars[curIdx]?.label ?? "",
+        totalWaveBars: Math.max(1, replayEndIdx - replayStartIdx + 1),
+        completedBars: Math.max(1, curIdx - replayStartIdx + 1),
+        finished: curIdx >= replayEndIdx,
+        stats: sessionStats,
+        actions: replayActions,
+        review,
+        chartBars: analysis.bars.slice(sliceStart, sliceEnd),
+      };
+
+      setSessionSaved(true);
+      setHistorySessions((prev) => {
+        const next = upsertReplaySessionInList(prev, session);
+        saveLocalReplaySessions(next);
+        return next;
+      });
+      void saveReplaySession({ data: { session } }).catch(() => undefined);
+    },
+    [
+      analysis,
+      closedTrades,
+      openPositions,
+      replayActions,
+      replayCreatedAt,
+      replayEndIdx,
+      replayIdx,
+      replayMode,
+      replaySessionId,
+      replayStartIdx,
+      replayStats,
+      ticker,
+    ],
+  );
+
+  // Auto-save training report whenever a session finishes or summary modal is opened with trades
+  useEffect(() => {
+    if (replayPhase !== "playing") return;
+    if (summaryModalOpen || replayIdx >= replayEndIdx) {
+      persistCurrentReplaySession();
+    }
+  }, [persistCurrentReplaySession, replayEndIdx, replayIdx, replayPhase, summaryModalOpen]);
+
+  const handleDeleteHistorySession = useCallback((id: string) => {
+    setHistorySessions((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      saveLocalReplaySessions(next);
+      return next;
+    });
+    void deleteReplaySession({ data: { id } }).catch(() => undefined);
+  }, []);
 
   const handleEnterPicking = useCallback(() => {
     const n = analysis.bars.length;
     if (n < 5) return;
+    persistCurrentReplaySession();
     setActiveTool("none");
     setDraftDrawing(null);
     draftStartRef.current = null;
     setSelectedDrawingId(null);
     setIsAutoPlaying(false);
-    setOpenPosition(null);
+    setOpenPositions(EMPTY_OPEN_POSITIONS);
     setClosedTrades([]);
+    setReplayActions([]);
+    setSessionSaved(false);
     setSummaryModalOpen(false);
     const defaultSpan = Math.min(60, Math.max(10, Math.floor(n * 0.35)));
     const { startIdx, endIdx } = clampReplayRange(n, Math.max(0, n - 1 - defaultSpan), n - 1);
     setReplayStartIdx(startIdx);
     setReplayEndIdx(endIdx);
     setReplayIdx(startIdx);
+    setReplayMode("manual");
     setReplayPhase("picking-start");
-  }, [analysis.bars.length]);
+  }, [analysis.bars.length, persistCurrentReplaySession]);
 
   const handleStartReplay = useCallback(
-    (customStart?: number, customEnd?: number) => {
+    (customStart?: number, customEnd?: number, mode: "random" | "manual" = "manual") => {
       const n = analysis.bars.length;
       if (n < 3) return;
+      persistCurrentReplaySession();
       const { startIdx, endIdx } = clampReplayRange(
         n,
         customStart ?? replayStartIdxRef.current,
@@ -1042,32 +1220,56 @@ export function DualMaChart({
       setReplayStartIdx(startIdx);
       setReplayEndIdx(endIdx);
       setReplayIdx(startIdx);
-      setOpenPosition(null);
+      setReplayMode(mode);
+      setReplaySessionId(
+        `${ticker}-${analysis.timeframe}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      );
+      setReplayCreatedAt(new Date().toISOString());
+      setOpenPositions(EMPTY_OPEN_POSITIONS);
       setClosedTrades([]);
+      setReplayActions([]);
+      setSessionSaved(false);
       setSummaryModalOpen(false);
       setIsAutoPlaying(false);
       onSyncPinMsRef.current(null);
       setReplayPhase("playing");
     },
-    [analysis.bars.length],
+    [analysis.bars.length, analysis.timeframe, persistCurrentReplaySession, ticker],
   );
 
   const handleConfirmExitReplay = useCallback(() => {
+    persistCurrentReplaySession();
     setIsAutoPlaying(false);
     setSummaryModalOpen(false);
-    setOpenPosition(null);
+    setOpenPositions(EMPTY_OPEN_POSITIONS);
     setClosedTrades([]);
+    setReplayActions([]);
+    setSessionSaved(false);
     setReplayPhase("idle");
-  }, []);
+  }, [persistCurrentReplaySession]);
 
   const handleRequestExitReplay = useCallback(() => {
     setIsAutoPlaying(false);
-    if (replayPhaseRef.current === "playing" && (closedTrades.length > 0 || openPosition != null)) {
+    if (
+      replayPhaseRef.current === "playing" &&
+      (replayActions.length > 0 ||
+        closedTrades.length > 0 ||
+        openPositions.long != null ||
+        openPositions.short != null)
+    ) {
+      persistCurrentReplaySession();
       setSummaryModalOpen(true);
       return;
     }
     handleConfirmExitReplay();
-  }, [closedTrades.length, handleConfirmExitReplay, openPosition]);
+  }, [
+    closedTrades.length,
+    handleConfirmExitReplay,
+    openPositions.long,
+    openPositions.short,
+    persistCurrentReplaySession,
+    replayActions.length,
+  ]);
 
   const handleToggleReplayButton = useCallback(() => {
     if (replayPhaseRef.current === "idle") {
@@ -1101,41 +1303,89 @@ export function DualMaChart({
       const start = replayStartIdxRef.current;
       if (prev <= start) return prev;
       const next = prev - 1;
-      setOpenPosition((cur) => (cur && cur.entryIndex > next ? null : cur));
+      setOpenPositions((cur) => ({
+        long: cur.long && cur.long.entryIndex <= next ? cur.long : null,
+        short: cur.short && cur.short.entryIndex <= next ? cur.short : null,
+      }));
       setClosedTrades((list) => list.filter((t) => t.exitIndex <= next));
+      setReplayActions((list) => list.filter((a) => a.barIndex <= next));
       return next;
     });
   }, []);
 
   const handleOpenReplayPosition = useCallback(
     (side: ReplayTradeSide) => {
-      if (replayPhaseRef.current !== "playing" || openPosition != null) return;
+      if (replayPhaseRef.current !== "playing" || openPositions[side] != null) return;
       const bar = analysis.bars[replayIdx];
       if (!bar) return;
-      setOpenPosition({
-        side,
-        entryIndex: replayIdx,
-        entryTime: bar.time,
-        entryLabel: bar.label,
-        entryPrice: bar.c,
-      });
+      const snapshot = captureIndicatorSnapshot(analysis, replayIdx);
+      setOpenPositions((prev) =>
+        prev[side] != null
+          ? prev
+          : {
+              ...prev,
+              [side]: {
+                side,
+                entryIndex: replayIdx,
+                entryTime: bar.time,
+                entryLabel: bar.label,
+                entryPrice: bar.c,
+              },
+            },
+      );
+      setReplayActions((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-open-${side}-${Math.random().toString(36).slice(2, 6)}`,
+          atIso: new Date().toISOString(),
+          action: side === "long" ? "open-long" : "open-short",
+          side,
+          barIndex: replayIdx,
+          barTime: bar.time,
+          barLabel: bar.label,
+          price: bar.c,
+          returnPct: null,
+          snapshot,
+        },
+      ]);
     },
-    [analysis.bars, openPosition, replayIdx],
+    [analysis, openPositions, replayIdx],
   );
 
-  const handleCloseReplayPosition = useCallback(() => {
-    if (replayPhaseRef.current !== "playing" || !openPosition) return;
-    const bar = analysis.bars[replayIdx];
-    if (!bar) return;
-    const closed = closeReplayPosition(
-      openPosition,
-      bar,
-      replayIdx,
-      `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    );
-    setClosedTrades((prev) => [...prev, closed]);
-    setOpenPosition(null);
-  }, [analysis.bars, openPosition, replayIdx]);
+  const handleCloseReplayPosition = useCallback(
+    (side: ReplayTradeSide) => {
+      if (replayPhaseRef.current !== "playing") return;
+      const pos = openPositions[side];
+      if (!pos) return;
+      const bar = analysis.bars[replayIdx];
+      if (!bar) return;
+      const snapshot = captureIndicatorSnapshot(analysis, replayIdx);
+      const closed = closeReplayPosition(
+        pos,
+        bar,
+        replayIdx,
+        `${Date.now()}-${side}-${Math.random().toString(36).slice(2, 6)}`,
+      );
+      setClosedTrades((prev) => [...prev, closed]);
+      setOpenPositions((prev) => ({ ...prev, [side]: null }));
+      setReplayActions((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-close-${side}-${Math.random().toString(36).slice(2, 6)}`,
+          atIso: new Date().toISOString(),
+          action: side === "long" ? "close-long" : "close-short",
+          side,
+          barIndex: replayIdx,
+          barTime: bar.time,
+          barLabel: bar.label,
+          price: bar.c,
+          returnPct: closed.returnPct,
+          snapshot,
+        },
+      ]);
+    },
+    [analysis, openPositions, replayIdx],
+  );
 
   const handleQuickRange = useCallback(
     (spanBars: number) => {
@@ -1149,11 +1399,34 @@ export function DualMaChart({
   );
 
   const handleRandomRange = useCallback(() => {
-    const picked = pickRandomReplayRange(analysis.bars.length);
+    const picked = pickRandomWaveReplayRange(analysis.bars, {
+      minBars: 150,
+      maxBars: 500,
+      minHistory: 120,
+      avoidStartIdx: replayStartIdxRef.current,
+    });
     if (!picked) return;
     setReplayStartIdx(picked.startIdx);
     setReplayEndIdx(picked.endIdx);
-  }, [analysis.bars.length]);
+    setReplayIdx(picked.startIdx);
+    setReplayMode("random");
+  }, [analysis.bars]);
+
+  const handleRandomReplayNow = useCallback(() => {
+    if (analysis.bars.length < 10) return;
+    setActiveTool("none");
+    setDraftDrawing(null);
+    draftStartRef.current = null;
+    setSelectedDrawingId(null);
+    const picked = pickRandomWaveReplayRange(analysis.bars, {
+      minBars: 150,
+      maxBars: 500,
+      minHistory: 120,
+      avoidStartIdx: replayPhaseRef.current === "playing" ? replayStartIdxRef.current : null,
+    });
+    if (!picked) return;
+    handleStartReplay(picked.startIdx, picked.endIdx, "random");
+  }, [analysis.bars, handleStartReplay]);
 
   const handleStartReplayRef = useRef(handleStartReplay);
   handleStartReplayRef.current = handleStartReplay;
@@ -1321,17 +1594,57 @@ export function DualMaChart({
     [displayAnalysis.bars, displayAnalysis.diff120],
   );
 
+  const buildMacdData = useCallback(() => {
+    const bars = displayAnalysis.bars;
+    const histData: Array<{ time: Time; value?: number; color?: string }> = [];
+    const macdData: Array<{ time: Time; value?: number }> = [];
+    const signalData: Array<{ time: Time; value?: number }> = [];
+    let prevHist: number | null = null;
+
+    for (let i = 0; i < bars.length; i += 1) {
+      const t = bars[i].time as Time;
+      const m = displayAnalysis.macdLine[i];
+      const s = displayAnalysis.signalLine[i];
+      if (m != null && Number.isFinite(m)) {
+        macdData.push({ time: t, value: m });
+      } else {
+        macdData.push({ time: t });
+      }
+      if (s != null && Number.isFinite(s)) {
+        signalData.push({ time: t, value: s });
+      } else {
+        signalData.push({ time: t });
+      }
+      if (m != null && s != null && Number.isFinite(m) && Number.isFinite(s)) {
+        const h = m - s;
+        const color =
+          h >= 0
+            ? prevHist != null && h < prevHist
+              ? "rgba(38, 166, 154, 0.45)"
+              : "#26A69A"
+            : prevHist != null && h > prevHist
+              ? "rgba(239, 83, 80, 0.45)"
+              : "#EF5350";
+        histData.push({ time: t, value: h, color });
+        prevHist = h;
+      } else {
+        histData.push({ time: t });
+      }
+    }
+    return { histData, macdData, signalData };
+  }, [displayAnalysis.bars, displayAnalysis.macdLine, displayAnalysis.signalLine]);
+
   // Build deduplicated series markers (+ simulated replay buy/sell/exit markers)
   const seriesMarkers = useMemo<SeriesMarker<Time>[]>(() => {
     const raw: Array<{ idx: number; marker: SeriesMarker<Time> }> = [];
     const bars = displayAnalysis.bars;
 
     const activeTwoBConfirmIdx =
-      displayAnalysis.activeTwoB && displayAnalysis.activeTwoB.qualified
+      showTwoBHighlight && displayAnalysis.activeTwoB && displayAnalysis.activeTwoB.qualified
         ? (displayAnalysis.activeTwoB.idxConfirm ?? displayAnalysis.activeTwoB.idxRecover)
         : -1;
 
-    if (displayAnalysis.activeTwoB && displayAnalysis.activeTwoB.qualified) {
+    if (showTwoBHighlight && displayAnalysis.activeTwoB && displayAnalysis.activeTwoB.qualified) {
       const s = displayAnalysis.activeTwoB;
       raw.push({
         idx: s.idxA,
@@ -1388,7 +1701,7 @@ export function DualMaChart({
           shape: "arrowDown",
           text: "假突破",
         });
-      } else if (ev.kind === "post-false-2b") {
+      } else if (showTwoBHighlight && ev.kind === "post-false-2b") {
         pushUnique(ev.index, {
           time: ev.time as Time,
           position: "belowBar",
@@ -1422,37 +1735,45 @@ export function DualMaChart({
               position: tr.side === "long" ? "aboveBar" : "belowBar",
               color: tr.returnPct >= 0 ? "#15803D" : "#DC2626",
               shape: "circle",
-              text: `平 ${tr.returnPct >= 0 ? "+" : ""}${tr.returnPct.toFixed(1)}%`,
+              text: `${tr.side === "long" ? "平多" : "平空"} ${tr.returnPct >= 0 ? "+" : ""}${tr.returnPct.toFixed(1)}%`,
             },
           });
         }
       }
-      if (openPosition && openPosition.entryIndex < bars.length) {
-        raw.push({
-          idx: openPosition.entryIndex,
-          marker: {
-            time: openPosition.entryTime as Time,
-            position: openPosition.side === "long" ? "belowBar" : "aboveBar",
-            color: openPosition.side === "long" ? "#15803D" : "#DC2626",
-            shape: openPosition.side === "long" ? "arrowUp" : "arrowDown",
-            text: `${openPosition.side === "long" ? "多" : "空"} $${openPosition.entryPrice.toFixed(2)}`,
-          },
-        });
+      for (const pos of [openPositions.long, openPositions.short]) {
+        if (pos && pos.entryIndex < bars.length) {
+          raw.push({
+            idx: pos.entryIndex,
+            marker: {
+              time: pos.entryTime as Time,
+              position: pos.side === "long" ? "belowBar" : "aboveBar",
+              color: pos.side === "long" ? "#15803D" : "#DC2626",
+              shape: pos.side === "long" ? "arrowUp" : "arrowDown",
+              text: `${pos.side === "long" ? "多" : "空"} $${pos.entryPrice.toFixed(2)}`,
+            },
+          });
+        }
       }
     }
 
     raw.sort((a, b) => a.idx - b.idx);
     return raw.map((r) => r.marker);
-  }, [closedTrades, displayAnalysis.activeTwoB, displayAnalysis.bars, displayAnalysis.events, openPosition, replayPhase]);
+  }, [closedTrades, displayAnalysis.activeTwoB, displayAnalysis.bars, displayAnalysis.events, openPositions, replayPhase, showTwoBHighlight]);
 
+  const activeSubCount = (effectiveShowDiff120 ? 1 : 0) + (showMacd ? 1 : 0);
   const chartHeight = isFocused
-    ? effectiveShowDiff120
-      ? 540
-      : 600
-    : effectiveShowDiff120
-      ? 350
-      : 390;
-  const diffChartHeight = isFocused ? 116 : 98;
+    ? activeSubCount === 2
+      ? 455
+      : activeSubCount === 1
+        ? 520
+        : 590
+    : activeSubCount === 2
+      ? 315
+      : activeSubCount === 1
+        ? 350
+        : 390;
+  const diffChartHeight = isFocused ? (showMacd ? 104 : 116) : 92;
+  const macdChartHeight = isFocused ? (effectiveShowDiff120 ? 104 : 116) : 92;
 
   // Create / rebuild Lightweight Charts instance (+ synced DIFF(120) sub-chart below the fixed date axis!)
   useEffect(() => {
@@ -1546,6 +1867,8 @@ export function DualMaChart({
     volumeSeries.setData(buildVolumeData());
     volumeSeriesRef.current = volumeSeries;
 
+    const curInit = analysisRef.current;
+
     const addMaLine = (values: Array<number | null>, color: string, visible: boolean) => {
       const line = chart.addSeries(LineSeries, {
         color,
@@ -1556,10 +1879,10 @@ export function DualMaChart({
         crosshairMarkerVisible: false,
       });
       const data: Array<{ time: Time; value: number }> = [];
-      for (let i = 0; i < analysis.bars.length; i += 1) {
+      for (let i = 0; i < curInit.bars.length; i += 1) {
         const v = values[i];
         if (v != null && Number.isFinite(v)) {
-          data.push({ time: analysis.bars[i].time as Time, value: v });
+          data.push({ time: curInit.bars[i].time as Time, value: v });
         }
       }
       line.setData(data);
@@ -1568,12 +1891,12 @@ export function DualMaChart({
 
     // Exact colors & 1px widths from Rule 1, grouped into MA & EMA refs for instant toggle
     const maLineByKey: Record<MaLineKey, ISeriesApi<"Line", Time>> = {
-      ma120: addMaLine(analysis.ma120, DUAL_MA_COLORS.ma120, showMaRef.current),
-      ma60: addMaLine(analysis.ma60, DUAL_MA_COLORS.ma60, showMaRef.current),
-      ma20: addMaLine(analysis.ma20, DUAL_MA_COLORS.ma20, showMaRef.current),
-      ema120: addMaLine(analysis.ema120, DUAL_MA_COLORS.ema120, showEmaRef.current),
-      ema60: addMaLine(analysis.ema60, DUAL_MA_COLORS.ema60, showEmaRef.current),
-      ema20: addMaLine(analysis.ema20, DUAL_MA_COLORS.ema20, showEmaRef.current),
+      ma120: addMaLine(curInit.ma120, DUAL_MA_COLORS.ma120, showMaRef.current),
+      ma60: addMaLine(curInit.ma60, DUAL_MA_COLORS.ma60, showMaRef.current),
+      ma20: addMaLine(curInit.ma20, DUAL_MA_COLORS.ma20, showMaRef.current),
+      ema120: addMaLine(curInit.ema120, DUAL_MA_COLORS.ema120, showEmaRef.current),
+      ema60: addMaLine(curInit.ema60, DUAL_MA_COLORS.ema60, showEmaRef.current),
+      ema20: addMaLine(curInit.ema20, DUAL_MA_COLORS.ema20, showEmaRef.current),
     };
     maSeriesRefs.current = [maLineByKey.ma120, maLineByKey.ma60, maLineByKey.ma20];
     emaSeriesRefs.current = [maLineByKey.ema120, maLineByKey.ema60, maLineByKey.ema20];
@@ -1635,9 +1958,9 @@ export function DualMaChart({
 
     const vrvpPrimitive = new VrvpPrimitive(
       {
-        bars: analysis.bars,
-        ltfBars: ltfBarsRef.current,
-        timeframe: analysis.timeframe,
+        bars: curInit.bars,
+        ltfBars: displayLtfBarsRef.current,
+        timeframe: curInit.timeframe,
         visible: showVrvpRef.current,
         options: {
           ...DEFAULT_VRVP_OPTIONS,
@@ -1653,18 +1976,18 @@ export function DualMaChart({
 
     const primitive = new DeductionPrimitive();
     const initialRefIdx = (() => {
-      const maxIdx = analysis.bars.length - 1;
+      const maxIdx = curInit.bars.length - 1;
       const syncMs = syncedPinnedMsRef.current;
       if (syncMs != null) {
-        return findBarIndexForSyncMs(analysis.bars, syncMs) ?? maxIdx;
+        return findBarIndexForSyncMs(curInit.bars, syncMs) ?? maxIdx;
       }
       return maxIdx;
     })();
     primitive.setState({
-      snapshot: computeDeductionAt(analysis.bars, analysis.ma20, analysis.ema20, initialRefIdx),
+      snapshot: computeDeductionAt(curInit.bars, curInit.ma20, curInit.ema20, initialRefIdx),
       pinned: syncedPinnedMsRef.current !== null,
       rayVisibility: rayVisibilityRef.current,
-      twoB: analysis.activeTwoB,
+      twoB: curInit.activeTwoB,
       showTwoBHighlight: showTwoBHighlightRef.current,
       zones: zonesRef.current,
       showZones: showZonesRef.current,
@@ -1714,7 +2037,7 @@ export function DualMaChart({
         rightPriceScale: {
           borderColor: "#E6E1D6",
           minimumWidth: 74,
-          scaleMargins: { top: 0.16, bottom: 0.14 },
+          scaleMargins: { top: 0.24, bottom: 0.12 },
         },
         timeScale: {
           visible: false,
@@ -1746,8 +2069,8 @@ export function DualMaChart({
       });
 
       // Keep 1:1 logical index alignment with main chart using whitespace points where diff120 is null
-      const diffData = analysis.bars.map((bar, i) => {
-        const v = analysis.diff120[i];
+      const diffData = curInit.bars.map((bar, i) => {
+        const v = curInit.diff120[i];
         if (v == null || !Number.isFinite(v)) {
           return { time: bar.time as Time };
         }
@@ -1790,19 +2113,126 @@ export function DualMaChart({
       });
     }
 
+    // Dedicated synchronized MACD(12, 26, 9) sub-chart (swappable position with DIFF(120)!)
+    let macdChart: IChartApi | null = null;
+    let macdHistSeries: ISeriesApi<"Histogram", Time> | null = null;
+    let macdLineSeries: ISeriesApi<"Line", Time> | null = null;
+    let macdSignalSeries: ISeriesApi<"Line", Time> | null = null;
+    const macdEl = macdContainerRef.current;
+    if (showMacd && macdEl) {
+      macdChart = createChart(macdEl, {
+        width: Math.max(200, macdEl.clientWidth),
+        height: macdChartHeight,
+        layout: {
+          background: { type: ColorType.Solid, color: "#FFFFFF" },
+          textColor: "#6B665C",
+          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
+          fontSize: 10.5,
+          attributionLogo: false,
+        },
+        grid: {
+          vertLines: { color: "rgba(230, 225, 214, 0.50)" },
+          horzLines: { color: "rgba(230, 225, 214, 0.45)" },
+        },
+        crosshair: {
+          mode: CrosshairMode.Normal,
+          vertLine: {
+            color: "rgba(138, 131, 119, 0.42)",
+            width: 1,
+            labelVisible: false,
+          },
+          horzLine: {
+            color: "rgba(138, 131, 119, 0.35)",
+            width: 1,
+            labelBackgroundColor: "#3A3832",
+          },
+        },
+        rightPriceScale: {
+          borderColor: "#E6E1D6",
+          minimumWidth: 74,
+          scaleMargins: { top: 0.24, bottom: 0.10 },
+        },
+        timeScale: {
+          visible: false,
+          rightOffset: 8,
+          barSpacing: isFocused ? 10.5 : 8.5,
+          minBarSpacing: 2,
+        },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: true,
+          vertTouchDrag: false,
+        },
+        handleScale: {
+          axisPressedMouseMove: true,
+          mouseWheel: true,
+          pinch: true,
+        },
+      });
+
+      macdHistSeries = macdChart.addSeries(HistogramSeries, {
+        base: 0,
+        lastValueVisible: false,
+        priceLineVisible: false,
+      });
+      macdLineSeries = macdChart.addSeries(LineSeries, {
+        color: "#2962FF",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: false,
+      });
+      macdSignalSeries = macdChart.addSeries(LineSeries, {
+        color: "#FF6D00",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+
+      const initMacd = buildMacdData();
+      macdHistSeries.setData(initMacd.histData);
+      macdLineSeries.setData(initMacd.macdData);
+      macdSignalSeries.setData(initMacd.signalData);
+
+      macdHistSeries.createPriceLine({
+        price: 0,
+        color: "rgba(107, 102, 92, 0.45)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "0",
+      });
+    }
+
     chartRef.current = chart;
     diffChartRef.current = diffChart;
+    macdChartRef.current = macdChart;
     candleSeriesRef.current = candleSeries;
     diffSeriesRef.current = diffSeries;
+    macdHistSeriesRef.current = macdHistSeries;
+    macdLineSeriesRef.current = macdLineSeries;
+    macdSignalSeriesRef.current = macdSignalSeries;
     primitiveRef.current = primitive;
     vrvpPrimitiveRef.current = vrvpPrimitive;
 
+    // Only preserve saved zoom/scroll range when rebuilding the SAME dataset (e.g. toggling DIFF/MACD or focus mode).
+    // Whenever a newly searched stock or refreshed dataset arrives, always snap cleanly to the latest K-lines!
+    const isSameAnalysis = lastBuiltAnalysisRef.current === analysis;
+    lastBuiltAnalysisRef.current = analysis;
+    if (!isSameAnalysis) {
+      savedRangeRef.current = null;
+    }
+
+    const initBarsLen = curInit.bars.length;
     const initialRange = (savedRangeRef.current ?? {
-      from: Math.max(0, analysis.bars.length - (isFocused ? 105 : 82)),
-      to: analysis.bars.length + 6,
+      from: Math.max(0, initBarsLen - (isFocused ? 105 : 82)),
+      to: initBarsLen + 6,
     }) as LogicalRange;
     chart.timeScale().setVisibleLogicalRange(initialRange);
     diffChart?.timeScale().setVisibleLogicalRange(initialRange);
+    macdChart?.timeScale().setVisibleLogicalRange(initialRange);
     vrvpPrimitive.updateAllViews();
 
     let syncingRange = false;
@@ -1810,9 +2240,10 @@ export function DualMaChart({
       if (!range) return;
       savedRangeRef.current = range;
       vrvpPrimitive.updateAllViews();
-      if (diffChart && !syncingRange) {
+      if (!syncingRange) {
         syncingRange = true;
-        diffChart.timeScale().setVisibleLogicalRange(range);
+        diffChart?.timeScale().setVisibleLogicalRange(range);
+        macdChart?.timeScale().setVisibleLogicalRange(range);
         syncingRange = false;
       }
     };
@@ -1823,10 +2254,22 @@ export function DualMaChart({
       syncingRange = true;
       savedRangeRef.current = range;
       chart.timeScale().setVisibleLogicalRange(range);
+      macdChart?.timeScale().setVisibleLogicalRange(range);
       vrvpPrimitive.updateAllViews();
       syncingRange = false;
     };
     diffChart?.timeScale().subscribeVisibleLogicalRangeChange(handleDiffVisibleRangeChange);
+
+    const handleMacdVisibleRangeChange = (range: LogicalRange | null) => {
+      if (!range || syncingRange) return;
+      syncingRange = true;
+      savedRangeRef.current = range;
+      chart.timeScale().setVisibleLogicalRange(range);
+      diffChart?.timeScale().setVisibleLogicalRange(range);
+      vrvpPrimitive.updateAllViews();
+      syncingRange = false;
+    };
+    macdChart?.timeScale().subscribeVisibleLogicalRangeChange(handleMacdVisibleRangeChange);
 
     // Drag guard so panning never triggers double-click pin/unpin
     let pointerDown: { x: number; y: number } | null = null;
@@ -2190,9 +2633,7 @@ export function DualMaChart({
           hoverLabel: "",
           startTime: rPhase === "picking-end" && startBar ? (startBar.time as Time) : null,
           startLabel: rPhase === "picking-end" && startBar ? startBar.label : "",
-          openEntryPrice: null,
-          openSide: null,
-          openReturnPct: null,
+          openLegs: [],
         });
       }
       if (syncedPinnedMsRef.current !== null) return;
@@ -2205,9 +2646,10 @@ export function DualMaChart({
       if (!param.point || param.point.x < 0 || param.point.y < 0) {
         lastCrosshairIdxRef.current = null;
         clearHoveredMa();
-        if (diffChart && !syncingCrosshair) {
+        if (!syncingCrosshair) {
           syncingCrosshair = true;
-          diffChart.clearCrosshairPosition();
+          diffChart?.clearCrosshairPosition();
+          macdChart?.clearCrosshairPosition();
           syncingCrosshair = false;
         }
         if (syncedPinnedMsRef.current === null) {
@@ -2237,9 +2679,7 @@ export function DualMaChart({
           hoverLabel: hoverBar?.label ?? "",
           startTime: rPhase === "picking-end" && startBar ? (startBar.time as Time) : null,
           startLabel: rPhase === "picking-end" && startBar ? startBar.label : "",
-          openEntryPrice: null,
-          openSide: null,
-          openReturnPct: null,
+          openLegs: [],
         });
       }
 
@@ -2330,18 +2770,32 @@ export function DualMaChart({
         clearHoveredMa();
       }
 
-      if (diffChart && diffSeries && !syncingCrosshair) {
+      if (!syncingCrosshair && (diffChart || macdChart)) {
         syncingCrosshair = true;
         const cur = analysisRef.current;
-        if (idx != null && cur.bars[idx]) {
-          const dv = cur.diff120[idx];
-          if (dv != null && Number.isFinite(dv)) {
-            diffChart.setCrosshairPosition(dv, cur.bars[idx].time as Time, diffSeries);
+        if (diffChart && diffSeries) {
+          if (idx != null && cur.bars[idx]) {
+            const dv = cur.diff120[idx];
+            if (dv != null && Number.isFinite(dv)) {
+              diffChart.setCrosshairPosition(dv, cur.bars[idx].time as Time, diffSeries);
+            } else {
+              diffChart.clearCrosshairPosition();
+            }
           } else {
             diffChart.clearCrosshairPosition();
           }
-        } else {
-          diffChart.clearCrosshairPosition();
+        }
+        if (macdChart && macdLineSeries) {
+          if (idx != null && cur.bars[idx]) {
+            const mv = cur.macdLine[idx];
+            if (mv != null && Number.isFinite(mv)) {
+              macdChart.setCrosshairPosition(mv, cur.bars[idx].time as Time, macdLineSeries);
+            } else {
+              macdChart.clearCrosshairPosition();
+            }
+          } else {
+            macdChart.clearCrosshairPosition();
+          }
         }
         syncingCrosshair = false;
       }
@@ -2356,11 +2810,16 @@ export function DualMaChart({
       }
     });
 
-    diffChart?.subscribeCrosshairMove((param) => {
+    const syncFromSubChartCrosshair = (
+      source: "diff" | "macd",
+      param: Parameters<Parameters<IChartApi["subscribeCrosshairMove"]>[0]>[0],
+    ) => {
       if (syncingCrosshair) return;
       if (!param.point || param.point.x < 0 || param.point.y < 0) {
         syncingCrosshair = true;
         chart.clearCrosshairPosition();
+        if (source !== "diff") diffChart?.clearCrosshairPosition();
+        if (source !== "macd") macdChart?.clearCrosshairPosition();
         syncingCrosshair = false;
         if (syncedPinnedMsRef.current === null) onSyncHoverMsRef.current(null);
         return;
@@ -2374,12 +2833,31 @@ export function DualMaChart({
       if (idx != null && cur.bars[idx]) {
         syncingCrosshair = true;
         chart.setCrosshairPosition(cur.bars[idx].c, cur.bars[idx].time as Time, candleSeries);
+        if (source !== "diff" && diffChart && diffSeries) {
+          const dv = cur.diff120[idx];
+          if (dv != null && Number.isFinite(dv)) {
+            diffChart.setCrosshairPosition(dv, cur.bars[idx].time as Time, diffSeries);
+          } else {
+            diffChart.clearCrosshairPosition();
+          }
+        }
+        if (source !== "macd" && macdChart && macdLineSeries) {
+          const mv = cur.macdLine[idx];
+          if (mv != null && Number.isFinite(mv)) {
+            macdChart.setCrosshairPosition(mv, cur.bars[idx].time as Time, macdLineSeries);
+          } else {
+            macdChart.clearCrosshairPosition();
+          }
+        }
         syncingCrosshair = false;
         if (syncedPinnedMsRef.current === null) {
           onSyncHoverMsRef.current(barToSyncMs(cur.bars[idx], cur.timeframe));
         }
       }
-    });
+    };
+
+    diffChart?.subscribeCrosshairMove((param) => syncFromSubChartCrosshair("diff", param));
+    macdChart?.subscribeCrosshairMove((param) => syncFromSubChartCrosshair("macd", param));
 
     const handleDblClick = (event: MouseEvent) => {
       if (
@@ -2435,6 +2913,7 @@ export function DualMaChart({
         if (width > 0 && height > 0) {
           chart.applyOptions({ width, height });
           diffChart?.applyOptions({ width, height: diffChartHeight });
+          macdChart?.applyOptions({ width, height: macdChartHeight });
         }
       }
     });
@@ -2443,6 +2922,7 @@ export function DualMaChart({
     return () => {
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
       diffChart?.timeScale().unsubscribeVisibleLogicalRangeChange(handleDiffVisibleRangeChange);
+      macdChart?.timeScale().unsubscribeVisibleLogicalRangeChange(handleMacdVisibleRangeChange);
       el.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
@@ -2451,12 +2931,17 @@ export function DualMaChart({
       el.removeEventListener("contextmenu", handleContextMenu);
       observer.disconnect();
       diffChart?.remove();
+      macdChart?.remove();
       chart.remove();
       chartRef.current = null;
       diffChartRef.current = null;
+      macdChartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       diffSeriesRef.current = null;
+      macdHistSeriesRef.current = null;
+      macdLineSeriesRef.current = null;
+      macdSignalSeriesRef.current = null;
       maSeriesRefs.current = [];
       emaSeriesRefs.current = [];
       maLineMapRef.current = null;
@@ -2470,10 +2955,10 @@ export function DualMaChart({
       hasHoveredMaTipRef.current = false;
       setHoveredMaTip(null);
     };
-    // Intentionally omit displayAnalysis, tocEnabled, showEma, showMa, rayVisibility, seriesMarkers
-    // so replay stepping & indicator toggles update strictly in-place with zero flicker.
+    // Intentionally omit displayAnalysis, tocEnabled, showEma, showMa, rayVisibility, seriesMarkers, subChartOrder
+    // so replay stepping, indicator toggles & sub-chart position swap update strictly in-place with zero flicker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analysis, chartHeight, diffChartHeight, effectiveShowDiff120, isFocused, isIntraday]);
+  }, [analysis, chartHeight, diffChartHeight, effectiveShowDiff120, isFocused, isIntraday, macdChartHeight, showMacd]);
 
   // Zero-flicker in-place sync for Candles, Volume, 6 MA/EMA lines, DIFF(120), Markers & Replay Viewport!
   useEffect(() => {
@@ -2505,13 +2990,20 @@ export function DualMaChart({
     }
 
     diffSeriesRef.current?.setData(buildDiffData());
+    if (macdHistSeriesRef.current && macdLineSeriesRef.current && macdSignalSeriesRef.current) {
+      const m = buildMacdData();
+      macdHistSeriesRef.current.setData(m.histData);
+      macdLineSeriesRef.current.setData(m.macdData);
+      macdSignalSeriesRef.current.setData(m.signalData);
+    }
     markersApiRef.current?.setMarkers(seriesMarkers);
 
-    // Smart viewport positioning on Replay start / step / exit (never resets user's custom zoom mid-replay!)
+    // Smart viewport positioning on Replay start / wave switch / step / exit (never resets user's custom zoom mid-replay!)
     const prevPhase = prevReplayPhaseRef.current;
     const prevIdx = prevReplayIdxRef.current;
+    const jumpedToNewWave = prevIdx >= 0 && Math.abs(replayIdx - prevIdx) > 5;
 
-    if (replayPhase === "playing" && prevPhase !== "playing") {
+    if (replayPhase === "playing" && (prevPhase !== "playing" || jumpedToNewWave)) {
       const lookback = isFocused ? 72 : 54;
       const targetRange = {
         from: Math.max(0, replayIdx - lookback),
@@ -2519,6 +3011,7 @@ export function DualMaChart({
       } as LogicalRange;
       chart.timeScale().setVisibleLogicalRange(targetRange);
       diffChartRef.current?.timeScale().setVisibleLogicalRange(targetRange);
+      macdChartRef.current?.timeScale().setVisibleLogicalRange(targetRange);
     } else if (replayPhase === "playing" && prevIdx >= 0 && replayIdx !== prevIdx) {
       const curRange = chart.timeScale().getVisibleLogicalRange();
       if (curRange) {
@@ -2530,6 +3023,7 @@ export function DualMaChart({
           } as LogicalRange;
           chart.timeScale().setVisibleLogicalRange(nextRange);
           diffChartRef.current?.timeScale().setVisibleLogicalRange(nextRange);
+          macdChartRef.current?.timeScale().setVisibleLogicalRange(nextRange);
         }
       }
     } else if (replayPhase === "idle" && prevPhase === "playing") {
@@ -2540,6 +3034,7 @@ export function DualMaChart({
       } as LogicalRange;
       chart.timeScale().setVisibleLogicalRange(restoreRange);
       diffChartRef.current?.timeScale().setVisibleLogicalRange(restoreRange);
+      macdChartRef.current?.timeScale().setVisibleLogicalRange(restoreRange);
     }
 
     prevReplayPhaseRef.current = replayPhase;
@@ -2549,6 +3044,7 @@ export function DualMaChart({
     analysis.bars.length,
     buildCandleData,
     buildDiffData,
+    buildMacdData,
     buildVolumeData,
     displayAnalysis,
     isFocused,
@@ -2558,22 +3054,45 @@ export function DualMaChart({
     tocEnabled,
   ]);
 
-  // Sync ReplayOverlayPrimitive (picking scissor markers + open position cost line)
+  // Sync ReplayOverlayPrimitive (picking scissor markers + simultaneous long/short open cost lines)
   useEffect(() => {
     const rp = replayPrimitiveRef.current;
     if (!rp) return;
     const startBar = analysis.bars[replayStartIdx] ?? null;
+    const openLegs: ReplayOverlayOpenLeg[] = [];
+    if (replayPhase === "playing") {
+      if (openPositions.long) {
+        openLegs.push({
+          side: "long",
+          entryPrice: openPositions.long.entryPrice,
+          returnPct: replayStats.longOpenReturnPct,
+        });
+      }
+      if (openPositions.short) {
+        openLegs.push({
+          side: "short",
+          entryPrice: openPositions.short.entryPrice,
+          returnPct: replayStats.shortOpenReturnPct,
+        });
+      }
+    }
     rp.setState({
       phase: replayPhase,
       hoverTime: null,
       hoverLabel: "",
       startTime: replayPhase === "picking-end" && startBar ? (startBar.time as Time) : null,
       startLabel: replayPhase === "picking-end" && startBar ? startBar.label : "",
-      openEntryPrice: replayPhase === "playing" && openPosition ? openPosition.entryPrice : null,
-      openSide: replayPhase === "playing" && openPosition ? openPosition.side : null,
-      openReturnPct: replayPhase === "playing" && openPosition ? replayStats.openReturnPct : null,
+      openLegs,
     });
-  }, [analysis.bars, openPosition, replayPhase, replayStartIdx, replayStats.openReturnPct]);
+  }, [
+    analysis.bars,
+    openPositions.long,
+    openPositions.short,
+    replayPhase,
+    replayStartIdx,
+    replayStats.longOpenReturnPct,
+    replayStats.shortOpenReturnPct,
+  ]);
 
   // Toggle Volume overlay visibility & bottom headroom in-place without recreating chart
   useEffect(() => {
@@ -2765,6 +3284,12 @@ export function DualMaChart({
   const refMa60 = activeIdx >= 0 ? displayAnalysis.ma60[activeIdx] : null;
   const refMa120 = activeIdx >= 0 ? displayAnalysis.ma120[activeIdx] : null;
   const refDiff120 = activeIdx >= 0 ? displayAnalysis.diff120[activeIdx] : null;
+  const refMacd = activeIdx >= 0 ? displayAnalysis.macdLine[activeIdx] : null;
+  const refSignal = activeIdx >= 0 ? displayAnalysis.signalLine[activeIdx] : null;
+  const refMacdHist =
+    refMacd != null && refSignal != null && Number.isFinite(refMacd) && Number.isFinite(refSignal)
+      ? refMacd - refSignal
+      : null;
   const summary = displayAnalysis.summary;
 
   const anyRayVisible = rayVisibility.r20 || rayVisibility.r60 || rayVisibility.r120;
@@ -2783,8 +3308,9 @@ export function DualMaChart({
     showVrvp,
     showVolume,
     ...(supportsDiff120 ? [showDiff120] : []),
+    showMacd,
   ].filter(Boolean).length;
-  const totalIndicatorCount = 7 + (supportsTwoB ? 1 : 0) + (supportsDiff120 ? 1 : 0);
+  const totalIndicatorCount = 8 + (supportsTwoB ? 1 : 0) + (supportsDiff120 ? 1 : 0);
 
   const stopChartPointer = (e: SyntheticEvent) => {
     e.stopPropagation();
@@ -2869,6 +3395,25 @@ export function DualMaChart({
           </button>
           <button
             type="button"
+            disabled={analysis.bars.length < 10}
+            onClick={handleRandomReplayNow}
+            title="随机抽取该股 150~500 根且至少包含一个上涨与一个下跌波段的 K 线立即回放"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs font-semibold text-[#141413] transition-colors hover:border-[#C6613F]/50 hover:text-[#C6613F] disabled:opacity-40"
+          >
+            <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+              <path
+                d="M2.5 5h2.2l5.6 6h3.2M11.8 9.2L13.5 11l-1.7 1.8M2.5 11h2.2l1.8-2M9.5 6.8l.8-.8h3.2M11.8 4.2L13.5 6l-1.7 1.8"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>随机回放</span>
+          </button>
+          <button
+            type="button"
             disabled={analysis.bars.length < 5}
             onClick={handleToggleReplayButton}
             title="TradingView 风格 K 线回放复盘训练（自由选择波段 + 逐根回放 + 模拟交易收益率统计）"
@@ -2889,6 +3434,30 @@ export function DualMaChart({
               />
             </svg>
             <span>{replayPhase !== "idle" ? "回放中" : "K线回放"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setHistoryModalOpen(true)}
+            title="查看近 90 天训练记录、买卖流水与双均线+MACD系统复盘总结"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs font-semibold text-[#141413] transition-colors hover:border-[#C6613F]/50 hover:text-[#C6613F]"
+          >
+            <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M8 5v3.2l2.1 1.4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>历史</span>
+            {historySessions.length > 0 ? (
+              <span className="rounded bg-[#FAF9F5] px-1 py-0.5 text-[10px] font-bold tabular-nums text-[#C6613F]">
+                {historySessions.length}
+              </span>
+            ) : null}
           </button>
           {!isFullscreen ? (
             <button
@@ -2951,7 +3520,7 @@ export function DualMaChart({
         currentIdx={replayIdx}
         isAutoPlaying={isAutoPlaying}
         speed={replaySpeed}
-        openPosition={openPosition}
+        openPositions={openPositions}
         closedTrades={closedTrades}
         stats={replayStats}
         onPickModeChange={(next) => setReplayPhase(next)}
@@ -2968,14 +3537,20 @@ export function DualMaChart({
         }}
         onQuickRange={handleQuickRange}
         onRandomRange={handleRandomRange}
-        onStartPlaying={() => handleStartReplay()}
+        onRandomReplayNow={handleRandomReplayNow}
+        onStartPlaying={() => handleStartReplay(undefined, undefined, replayMode)}
         onStepPrev={handleStepPrev}
         onStepNext={handleStepNext}
         onToggleAutoPlay={() => setIsAutoPlaying((v) => !v)}
         onChangeSpeed={setReplaySpeed}
         onOpenPosition={handleOpenReplayPosition}
         onClosePosition={handleCloseReplayPosition}
-        onOpenSummary={() => setSummaryModalOpen(true)}
+        onOpenSummary={() => {
+          persistCurrentReplaySession();
+          setSummaryModalOpen(true);
+        }}
+        onOpenHistory={() => setHistoryModalOpen(true)}
+        historyCount={historySessions.length}
         onRequestExit={handleRequestExitReplay}
       />
 
@@ -2991,23 +3566,178 @@ export function DualMaChart({
         />
       ) : null}
 
-      {/* Static Signal Alert Strip + Interactive Drawing Toolbar */}
+      {/* Structured Dual-MA / MACD / DIFF(120) Status Strip + Interactive Drawing Toolbar */}
       {(() => {
-        const filteredAlerts = summary.alerts.filter(
-          (alert) => !/买[123]|买点|死叉/.test(alert.text),
-        );
+        const statusIdx = activeIdx >= 0 ? activeIdx : summary.refIdx;
+        const rawSpread = statusIdx >= 0 ? (displayAnalysis.maSpread[statusIdx] ?? null) : null;
+        const spreadPct = rawSpread != null ? rawSpread * 100 : null;
+        const isClusterNow = statusIdx >= 0 ? Boolean(displayAnalysis.clustered[statusIdx]) : false;
+
+        // 1. 均线排列 (多头排列 / 空头排列 / 偏多缠绕 / 偏空缠绕 / 均线缠绕)
+        let alignmentBadge: { text: string; cls: string; title: string } | null = null;
+        if (refEma20 != null && refEma60 != null) {
+          if (refEma120 != null && refEma20 > refEma60 && refEma60 > refEma120) {
+            const full6 = refMa20 != null && refMa60 != null && refMa120 != null && refMa20 > refMa60 && refMa60 > refMa120;
+            alignmentBadge = {
+              text: full6 ? "均线多头排列" : "多头排列(EMA)",
+              cls: "border-[#A7F3D0] bg-[#ECFDF5] text-[#15803D]",
+              title: "EMA20 > EMA60 > EMA120，均线呈多头排列",
+            };
+          } else if (refEma120 != null && refEma20 < refEma60 && refEma60 < refEma120) {
+            const full6 = refMa20 != null && refMa60 != null && refMa120 != null && refMa20 < refMa60 && refMa60 < refMa120;
+            alignmentBadge = {
+              text: full6 ? "均线空头排列" : "空头排列(EMA)",
+              cls: "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]",
+              title: "EMA20 < EMA60 < EMA120，均线呈空头排列",
+            };
+          } else if (refEma20 > refEma60) {
+            alignmentBadge = {
+              text: "均线偏多缠绕",
+              cls: "border-[#D1FAE5] bg-[#F0FDF4] text-[#166534]",
+              title: "EMA20 > EMA60，但尚未形成完整三线多头排列",
+            };
+          } else if (refEma20 < refEma60) {
+            alignmentBadge = {
+              text: "均线偏空缠绕",
+              cls: "border-[#FECDD3] bg-[#FFF1F2] text-[#9F1239]",
+              title: "EMA20 < EMA60，但尚未形成完整三线空头排列",
+            };
+          } else {
+            alignmentBadge = {
+              text: "均线缠绕",
+              cls: "border-[#E6E1D6] bg-white text-[#6B665C]",
+              title: "短期与中期均线粘合缠绕，方向未明",
+            };
+          }
+        }
+
+        // 2. MACD 状态（严格按用户规则：双线零轴上多头进攻、双线零轴下空头防御、一正一负趋势未定、零轴上死叉勿轻卖）
+        let macdBadge: { text: string; cls: string; title: string } | null = null;
+        if (refMacd != null && refSignal != null) {
+          let recentGolden = false;
+          let recentDeath = false;
+          for (let k = Math.max(1, statusIdx - 2); k <= statusIdx; k += 1) {
+            const m0 = displayAnalysis.macdLine[k - 1];
+            const s0 = displayAnalysis.signalLine[k - 1];
+            const m1 = displayAnalysis.macdLine[k];
+            const s1 = displayAnalysis.signalLine[k];
+            if (m0 != null && s0 != null && m1 != null && s1 != null) {
+              if (m0 <= s0 && m1 > s1) recentGolden = true;
+              if (m0 >= s0 && m1 < s1) recentDeath = true;
+            }
+          }
+          const fastAbove = refMacd > refSignal;
+          if (refMacd > 0 && refSignal > 0) {
+            macdBadge = fastAbove
+              ? {
+                  text: recentGolden ? "MACD 零轴上金叉·进攻" : "MACD 零轴上多头·进攻",
+                  cls: "border-[#A7F3D0] bg-[#ECFDF5] text-[#15803D]",
+                  title: `DIF(${refMacd.toFixed(2)}) 与 DEA(${refSignal.toFixed(2)}) 均为正，强势多头进攻思维`,
+                }
+              : {
+                  text: "MACD 零轴上死叉·勿轻卖",
+                  cls: "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+                  title: `DIF(${refMacd.toFixed(2)}) 与 DEA(${refSignal.toFixed(2)}) 均在零轴上方，大趋势仍上涨，死叉多为短期防御回调`,
+                };
+          } else if (refMacd < 0 && refSignal < 0) {
+            macdBadge = !fastAbove
+              ? {
+                  text: recentDeath ? "MACD 零轴下死叉·防御" : "MACD 零轴下空头·防御",
+                  cls: "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]",
+                  title: `DIF(${refMacd.toFixed(2)}) 与 DEA(${refSignal.toFixed(2)}) 均为负，弱势空头防御思维`,
+                }
+              : {
+                  text: "MACD 零轴下金叉·防御反弹",
+                  cls: "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]",
+                  title: `DIF(${refMacd.toFixed(2)}) 与 DEA(${refSignal.toFixed(2)}) 均在零轴下方，大趋势偏弱，短期金叉按反弹防御对待`,
+                };
+          } else {
+            macdBadge = {
+              text: "MACD 一正一负·趋势未定",
+              cls: "border-[#E6E1D6] bg-white text-[#6B665C]",
+              title: `DIF(${refMacd.toFixed(2)}) 与 DEA(${refSignal.toFixed(2)}) 一正一负，趋势未定，不可作为大趋势参考`,
+            };
+          }
+        }
+
+        // 3. DIFF(120) 状态（日K / 周K）
+        let diffBadge: { text: string; cls: string; title: string } | null = null;
+        if (supportsDiff120 && refDiff120 != null) {
+          const valStr = `${refDiff120 >= 0 ? "+" : ""}${refDiff120.toFixed(1)}%`;
+          if (refDiff120 <= -50) {
+            diffBadge = {
+              text: `DIFF120 ${valStr} 严重超跌`,
+              cls: "border-[#F5C2B0] bg-[#FDF4F0] text-[#C6613F]",
+              title: "收盘价大幅低于 MA120（<=-50%），处于极端超跌区间",
+            };
+          } else if (refDiff120 <= -25) {
+            diffBadge = {
+              text: `DIFF120 ${valStr} 偏低`,
+              cls: "border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1]",
+              title: "收盘价明显低于 MA120，偏离度偏低",
+            };
+          } else if (refDiff120 >= 50) {
+            diffBadge = {
+              text: `DIFF120 ${valStr} 严重超买`,
+              cls: "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+              title: "收盘价大幅高于 MA120（>=+50%），注意高位均值回归风险",
+            };
+          } else if (refDiff120 >= 25) {
+            diffBadge = {
+              text: `DIFF120 ${valStr} 偏高`,
+              cls: "border-[#FDE68A] bg-[#FFFDF2] text-[#B45309]",
+              title: "收盘价明显高于 MA120，短期乖离偏高",
+            };
+          } else {
+            diffBadge = {
+              text: `DIFF120 ${valStr} 正常`,
+              cls: "border-[#E6E1D6] bg-white text-[#524E46]",
+              title: "收盘价相对 MA120 处于正常波动区间",
+            };
+          }
+        }
+
         const rgb = hexToRgb(drawColor);
         return (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2EFE8] bg-[#FAF9F5]/45 px-4 py-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {filteredAlerts.map((alert, idx) => (
+            <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+              {isClusterNow ? (
                 <span
-                  key={`${alert.text}-${idx}`}
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-tight ${toneClass(alert.tone)}`}
+                  title={
+                    spreadPct != null
+                      ? `三均线(MA20/60/120)离散度 ${spreadPct.toFixed(2)}% <= 2.5%，处于均线密集区间`
+                      : "三均线(MA20/60/120)处于均线密集区间"
+                  }
+                  className="rounded-md border border-[#F59E0B] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold leading-tight text-[#92400E]"
                 >
-                  {alert.text}
+                  {analysis.timeframe === "1wk" ? "周线均线密集" : "均线密集"}
+                  {spreadPct != null ? ` ${spreadPct.toFixed(1)}%` : ""}
                 </span>
-              ))}
+              ) : null}
+              {alignmentBadge ? (
+                <span
+                  title={alignmentBadge.title}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-tight ${alignmentBadge.cls}`}
+                >
+                  {alignmentBadge.text}
+                </span>
+              ) : null}
+              {macdBadge ? (
+                <span
+                  title={macdBadge.title}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-tight ${macdBadge.cls}`}
+                >
+                  {macdBadge.text}
+                </span>
+              ) : null}
+              {diffBadge ? (
+                <span
+                  title={diffBadge.title}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-tight ${diffBadge.cls}`}
+                >
+                  {diffBadge.text}
+                </span>
+              ) : null}
               {showZones && resZone ? (
                 <span className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-semibold leading-tight tabular-nums text-[#BE123C]">
                   压力 {resZone.lowText}–{resZone.highText}
@@ -3739,6 +4469,22 @@ export function DualMaChart({
                         </button>
                       </div>
                     ) : null}
+
+                    {!showMacd ? (
+                      <div className="inline-flex h-[19px] items-center gap-1 rounded border border-transparent bg-white/82 px-1.5 text-[10.5px] leading-none text-[#8A8377] opacity-65 backdrop-blur-[2px] transition-colors hover:border-[#E6E1D6] hover:bg-white/95 hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={onToggleMacd}
+                          title="显示 MACD(12,26,9) 副图"
+                          className="inline-flex items-center text-[#6B665C] transition-colors hover:text-[#141413]"
+                        >
+                          <EyeIcon visible={false} />
+                        </button>
+                        <button type="button" onClick={onToggleMacd} className="font-semibold line-through">
+                          MACD
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* TradingView-style Collapse Button (^) + VRVP Legend Help (?) */}
@@ -3770,10 +4516,10 @@ export function DualMaChart({
                     type="button"
                     onClick={() => setLegendOpen(true)}
                     title="展开左上角指标栏"
-                    className="pointer-events-auto inline-flex h-[22px] items-center gap-1 rounded-md border border-[#E6E1D6] bg-white/92 px-2 text-[10.5px] font-semibold text-[#141413] shadow-2xs backdrop-blur-xs transition-colors hover:border-[#C6613F]/50 hover:text-[#C6613F]"
+                    className="pointer-events-auto inline-flex h-[22px] items-center gap-1 rounded-md border border-[#E6E1D6]/60 bg-white/50 px-2 text-[10.5px] font-semibold text-[#141413] transition-colors hover:border-[#C6613F]/50 hover:bg-white/90 hover:text-[#C6613F]"
                   >
                     <span>指标</span>
-                    <span className="rounded bg-[#FAF9F5] px-1 py-0.5 text-[9.5px] tabular-nums text-[#6B665C]">
+                    <span className="rounded bg-[#FAF9F5]/70 px-1 py-0.5 text-[9.5px] tabular-nums text-[#6B665C]">
                       {activeIndicatorCount}/{totalIndicatorCount}
                     </span>
                     <svg viewBox="0 0 16 16" aria-hidden="true" className="size-3 text-[#6B665C]">
@@ -3835,44 +4581,183 @@ export function DualMaChart({
         )}
       </div>
 
-      {/* Independent Synchronized DIFF(120) Sub-Chart strictly BELOW the fixed Date + Weekday Axis */}
-      {analysis.bars.length > 0 && effectiveShowDiff120 ? (
-        <div className="relative w-full shrink-0 border-t border-[#E6E1D6] bg-white">
-          <div ref={diffContainerRef} className="w-full select-none" style={{ height: diffChartHeight }} />
+      {/* Synchronized Sub-Charts Stack (DIFF(120) + MACD) strictly BELOW the fixed Date Axis; 0ms CSS order swap! */}
+      {analysis.bars.length > 0 ? (
+        <div className="flex w-full shrink-0 flex-col">
+          {/* Sub-Chart A: DIFF(120) (Daily / Weekly only; collapse/expand in-place via original eye button + swap) */}
+          {supportsDiff120 ? (
+            <div
+              className={`relative w-full shrink-0 border-t border-[#E6E1D6] bg-white ${
+                subChartOrder === "diff-first" ? "order-1" : "order-2"
+              }`}
+            >
+              {effectiveShowDiff120 ? (
+                <>
+                  <div
+                    ref={diffContainerRef}
+                    className="w-full select-none"
+                    style={{ height: diffChartHeight }}
+                  />
+                  <div
+                    onPointerDown={stopChartPointer}
+                    onDoubleClick={stopChartPointer}
+                    className="pointer-events-auto absolute top-1 left-2 z-15 inline-flex h-[20px] items-center gap-1.5 rounded border border-[#E6E1D6]/35 bg-white/25 px-1.5 text-[10.5px] font-semibold tabular-nums transition-colors hover:border-[#C6613F]/45 hover:bg-white/85"
+                  >
+                    <button
+                      type="button"
+                      onClick={onToggleDiff120}
+                      title="隐藏 DIFF(120) 乖离率副图"
+                      className="inline-flex items-center text-[#6B665C] transition-colors hover:text-[#141413]"
+                    >
+                      <EyeIcon visible={true} />
+                    </button>
+                    <span className="text-[#6B665C]">
+                      DIFF(120){refBar ? ` · ${formatEtTime(refBar.time as Time, isIntraday)}` : ""}
+                    </span>
+                    <span
+                      className={
+                        refDiff120 == null
+                          ? "text-[#8A8377]"
+                          : refDiff120 <= -50
+                            ? "text-[#C6613F]"
+                            : refDiff120 >= 50
+                              ? "text-[#B45309]"
+                              : refDiff120 >= 0
+                                ? "text-[#177E61]"
+                                : "text-[#0369A1]"
+                      }
+                    >
+                      {refDiff120 != null ? `${refDiff120 >= 0 ? "+" : ""}${refDiff120.toFixed(2)}%` : "—"}
+                    </span>
+                    {refDiff120 != null && refDiff120 <= -50 ? (
+                      <span className="text-[10px] font-bold text-[#C6613F]">严重超跌</span>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={onSwapSubCharts}
+                      title="与 MACD 图表交换上下位置"
+                      className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-[#E6E1D6]/45 bg-white/30 px-1 py-0.5 text-[9.5px] font-semibold text-[#6B665C] transition-colors hover:border-[#C6613F]/50 hover:bg-white/90 hover:text-[#C6613F]"
+                    >
+                      <span>⇅</span>
+                      <span className="hidden sm:inline">换位</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="flex h-7 items-center justify-between gap-2 bg-[#FAF9F5]/75 px-3 text-[10.5px] tabular-nums">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onToggleDiff120}
+                      title="展开 DIFF(120) 乖离率副图"
+                      className="inline-flex items-center gap-1 rounded border border-[#E6E1D6] bg-white px-1.5 py-0.5 font-semibold text-[#6B665C] transition-colors hover:border-[#C6613F]/50 hover:text-[#141413]"
+                    >
+                      <EyeIcon visible={false} />
+                      <span>DIFF(120)</span>
+                      <span className="text-[9.5px] text-[#C6613F]">展开</span>
+                    </button>
+                    <span className="font-semibold text-[#8A8377]">
+                      {refDiff120 != null ? `${refDiff120 >= 0 ? "+" : ""}${refDiff120.toFixed(2)}%` : "—"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSwapSubCharts}
+                    title="与 MACD 图表交换上下位置"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#E6E1D6] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#6B665C] transition-colors hover:border-[#C6613F]/50 hover:text-[#C6613F]"
+                  >
+                    ⇅ 交换位置
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* Sub-Chart B: MACD(12, 26, 9) (Default below DIFF(120); collapse/expand + swap with DIFF(120)) */}
           <div
-            onPointerDown={stopChartPointer}
-            onDoubleClick={stopChartPointer}
-            className="pointer-events-auto absolute top-1.5 left-2 z-15 inline-flex h-[20px] items-center gap-1.5 rounded border border-[#E6E1D6]/85 bg-white/90 px-1.5 text-[10.5px] font-semibold tabular-nums shadow-2xs backdrop-blur-[2px] transition-colors hover:border-[#C6613F]/40 hover:bg-white"
+            className={`relative w-full shrink-0 border-t border-[#E6E1D6] bg-white ${
+              subChartOrder === "diff-first" ? "order-2" : "order-1"
+            }`}
           >
-            <button
-              type="button"
-              onClick={onToggleDiff120}
-              title="隐藏 DIFF(120) 乖离率副图"
-              className="inline-flex items-center text-[#6B665C] transition-colors hover:text-[#141413]"
-            >
-              <EyeIcon visible={true} />
-            </button>
-            <span className="text-[#6B665C]">
-              DIFF(120){refBar ? ` · ${formatEtTime(refBar.time as Time, isIntraday)}` : ""}
-            </span>
-            <span
-              className={
-                refDiff120 == null
-                  ? "text-[#8A8377]"
-                  : refDiff120 <= -50
-                    ? "text-[#C6613F]"
-                    : refDiff120 >= 50
-                      ? "text-[#B45309]"
-                      : refDiff120 >= 0
-                        ? "text-[#177E61]"
-                        : "text-[#0369A1]"
-              }
-            >
-              {refDiff120 != null ? `${refDiff120 >= 0 ? "+" : ""}${refDiff120.toFixed(2)}%` : "—"}
-            </span>
-            {refDiff120 != null && refDiff120 <= -50 ? (
-              <span className="text-[10px] font-bold text-[#C6613F]">严重超跌</span>
-            ) : null}
+            {showMacd ? (
+              <>
+                <div
+                  ref={macdContainerRef}
+                  className="w-full select-none"
+                  style={{ height: macdChartHeight }}
+                />
+                <div
+                  onPointerDown={stopChartPointer}
+                  onDoubleClick={stopChartPointer}
+                  className="pointer-events-auto absolute top-1 left-2 z-15 inline-flex h-[20px] items-center gap-1.5 rounded border border-[#E6E1D6]/35 bg-white/25 px-1.5 text-[10.5px] font-semibold tabular-nums transition-colors hover:border-[#C6613F]/45 hover:bg-white/85"
+                >
+                  <button
+                    type="button"
+                    onClick={onToggleMacd}
+                    title="隐藏 MACD(12, 26, 9) 副图"
+                    className="inline-flex items-center text-[#6B665C] transition-colors hover:text-[#141413]"
+                  >
+                    <EyeIcon visible={true} />
+                  </button>
+                  <span className="text-[#6B665C]">MACD(12,26,9)</span>
+                  <span className="text-[#2962FF]">
+                    DIF {refMacd != null ? refMacd.toFixed(2) : "—"}
+                  </span>
+                  <span className="text-[#FF6D00]">
+                    DEA {refSignal != null ? refSignal.toFixed(2) : "—"}
+                  </span>
+                  <span
+                    className={
+                      refMacdHist == null
+                        ? "text-[#8A8377]"
+                        : refMacdHist >= 0
+                          ? "text-[#177E61]"
+                          : "text-[#DC2626]"
+                    }
+                  >
+                    柱 {refMacdHist != null ? `${refMacdHist >= 0 ? "+" : ""}${refMacdHist.toFixed(2)}` : "—"}
+                  </span>
+                  {supportsDiff120 ? (
+                    <button
+                      type="button"
+                      onClick={onSwapSubCharts}
+                      title="与 DIFF(120) 图表交换上下位置"
+                      className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-[#E6E1D6]/45 bg-white/30 px-1 py-0.5 text-[9.5px] font-semibold text-[#6B665C] transition-colors hover:border-[#C6613F]/50 hover:bg-white/90 hover:text-[#C6613F]"
+                    >
+                      <span>⇅</span>
+                      <span className="hidden sm:inline">换位</span>
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            ) : (
+              <div className="flex h-7 items-center justify-between gap-2 bg-[#FAF9F5]/75 px-3 text-[10.5px] tabular-nums">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onToggleMacd}
+                    title="展开 MACD(12, 26, 9) 副图"
+                    className="inline-flex items-center gap-1 rounded border border-[#E6E1D6] bg-white px-1.5 py-0.5 font-semibold text-[#6B665C] transition-colors hover:border-[#C6613F]/50 hover:text-[#141413]"
+                  >
+                    <EyeIcon visible={false} />
+                    <span>MACD(12,26,9)</span>
+                    <span className="text-[9.5px] text-[#C6613F]">展开</span>
+                  </button>
+                  <span className="text-[#2962FF]">DIF {refMacd != null ? refMacd.toFixed(2) : "—"}</span>
+                  <span className="text-[#FF6D00]">DEA {refSignal != null ? refSignal.toFixed(2) : "—"}</span>
+                </div>
+                {supportsDiff120 ? (
+                  <button
+                    type="button"
+                    onClick={onSwapSubCharts}
+                    title="与 DIFF(120) 图表交换上下位置"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#E6E1D6] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#6B665C] transition-colors hover:border-[#C6613F]/50 hover:text-[#C6613F]"
+                  >
+                    ⇅ 交换位置
+                  </button>
+                ) : null}
+              </div>
+            )}
           </div>
         </div>
       ) : null}
@@ -3909,26 +4794,52 @@ export function DualMaChart({
           {!showEma && !showMa ? <span>已隐藏 EMA 与 MA 均线</span> : null}
         </div>
         <div className="flex items-center gap-2">
-          {effectiveShowDiff120 ? (
-            <span className="hidden sm:inline">副图：DIFF(120) 乖离率</span>
+          {effectiveShowDiff120 || showMacd ? (
+            <span className="hidden sm:inline">
+              副图：
+              {(subChartOrder === "diff-first"
+                ? [effectiveShowDiff120 ? "DIFF(120)" : null, showMacd ? "MACD" : null]
+                : [showMacd ? "MACD" : null, effectiveShowDiff120 ? "DIFF(120)" : null]
+              )
+                .filter(Boolean)
+                .join(" + ")}
+            </span>
           ) : null}
           <span>对数坐标</span>
         </div>
       </div>
-      {summaryModalOpen && replayPhase === "playing" ? (
+      {summaryModalOpen && replayPhase === "playing" && replayReview ? (
         <DualMaReplaySummaryModal
           ticker={ticker}
+          timeframe={analysis.timeframe}
           timeframeLabel={TIMEFRAME_LABELS[analysis.timeframe]}
+          chartBars={analysis.bars}
           startLabel={analysis.bars[replayStartIdx]?.label ?? ""}
           currentLabel={analysis.bars[replayIdx]?.label ?? ""}
           finished={replayIdx >= replayEndIdx}
+          savedToHistory={sessionSaved}
           stats={replayStats}
-          closedTrades={closedTrades}
-          openPosition={openPosition}
-          currentPrice={analysis.bars[replayIdx]?.c ?? 0}
+          review={replayReview}
+          actions={replayActions}
           onContinue={() => setSummaryModalOpen(false)}
           onRestartPick={() => handleEnterPicking()}
+          onRandomReplayNow={handleRandomReplayNow}
+          onOpenHistory={() => {
+            setSummaryModalOpen(false);
+            setHistoryModalOpen(true);
+          }}
           onConfirmExit={handleConfirmExitReplay}
+        />
+      ) : null}
+      {historyModalOpen ? (
+        <DualMaReplayHistoryModal
+          currentTicker={ticker}
+          currentTimeframe={analysis.timeframe}
+          currentBars={analysis.bars}
+          sessions={historySessions}
+          loading={historyLoading}
+          onDeleteSession={handleDeleteHistorySession}
+          onClose={() => setHistoryModalOpen(false)}
         />
       ) : null}
     </section>
